@@ -1,7 +1,7 @@
-//! Operações de diagramação sobre o fonte: mover blocos, colunas
-//! (minipages lado a lado), quebra de página, imagens.
+//! Layout operations on the source: moving blocks, columns
+//! (side-by-side minipages), page breaks, images.
 //!
-//! Formato canônico de uma linha de colunas:
+//! Canonical form of a row of columns:
 //!   \par\noindent
 //!   \begin{minipage}[t]{0.48\linewidth}
 //!   ...
@@ -23,7 +23,7 @@ fn is_boundary_end(blocks: &[Block], e: usize) -> bool {
     blocks.iter().any(|b| b.end == e)
 }
 
-/// Bloco "cola": só espaços, comentários ou comandos de layout (\par, \noindent, \hfill...).
+/// "Glue" block: only whitespace, comments or layout commands (\par, \noindent, \hfill...).
 fn is_glue(b: &Block) -> bool {
     match b.kind {
         "blank" => true,
@@ -36,7 +36,7 @@ fn is_glue(b: &Block) -> bool {
     }
 }
 
-/// Índice do `end` que fecha o `begin` em i.
+/// Index of the `end` that closes the `begin` at i.
 pub fn matching_end(blocks: &[Block], i: usize) -> Option<usize> {
     let mut d = 0i32;
     for (k, b) in blocks.iter().enumerate().skip(i) {
@@ -65,7 +65,7 @@ pub struct Row {
     pub start: usize,
     pub end: usize,
     pub cols: Vec<Col>,
-    /// `\par\noindent\hfill` antes: a linha (de uma coluna) fica à direita
+    /// `\par\noindent\hfill` before it: the (single-column) row sits on the right
     pub right: bool,
 }
 
@@ -100,7 +100,7 @@ pub fn rows(src: &str, blocks: &[Block]) -> Vec<Row> {
                 let inner = inner.to_string();
                 cols.push(Col { begin: k, end: e, width: width_of(&b.src), content: inner });
                 last_end = e;
-                // procura a próxima minipage depois de cola
+                // look for the next minipage after glue
                 let mut j = e + 1;
                 while j < blocks.len() && is_glue(&blocks[j]) && blocks[j].kind != "blank" {
                     j += 1;
@@ -115,7 +115,7 @@ pub fn rows(src: &str, blocks: &[Block]) -> Vec<Row> {
                 i += 1;
                 continue;
             }
-            // cola imediatamente antes (\par\noindent) e depois (\par)
+            // glue right before (\par\noindent) and after (\par)
             let mut start = blocks[i].start;
             let mut right = false;
             if i > 0 && blocks[i - 1].kind == "para" && is_glue(&blocks[i - 1]) {
@@ -143,8 +143,8 @@ fn fmt_w(w: f64) -> String {
 pub fn canonical(cols: &[(f64, String)]) -> String {
     let mut s = String::from("\\par\\noindent\n");
     for (i, (w, c)) in cols.iter().enumerate() {
-        // \vspace{0pt} alinha as colunas pelo topo (sem ele, [t] alinha pela
-        // primeira linha, e uma imagem empurra a coluna vizinha para baixo)
+        // \vspace{0pt} aligns the columns at the top (without it, [t] aligns on
+        // the first line, and an image pushes the neighboring column down)
         s.push_str(&format!("\\begin{{minipage}}[t]{{{}\\linewidth}}\n\\vspace{{0pt}}\n\n", fmt_w(*w)));
         let c = c.trim();
         if !c.is_empty() {
@@ -162,12 +162,12 @@ pub fn equal_widths(n: usize) -> Vec<f64> {
     vec![total / n as f64; n]
 }
 
-/// Dentro de caixas/colunas uma figura flutuante não funciona: usa a versão fixa.
+/// A floating figure does not work inside boxes/columns: use the fixed version.
 pub fn unfloat(text: &str) -> String {
     text.replace("\\imagem{", "\\imagemH{").replace("\\imagem[", "\\imagemH[")
 }
 
-/// Ambiente mais interno aberto na posição pos.
+/// Stack of environments open at position pos (innermost last).
 pub fn env_at(blocks: &[Block], pos: usize) -> Vec<String> {
     let mut st: Vec<String> = vec![];
     for b in blocks {
@@ -187,7 +187,7 @@ fn in_box(blocks: &[Block], pos: usize) -> bool {
     env_at(blocks, pos).iter().any(|e| e != "document")
 }
 
-/// Junta linhas em branco em excesso ao redor de pos (no máximo uma).
+/// Collapses excess blank lines around pos (at most one).
 pub fn tidy(src: &str, pos: usize) -> (String, usize) {
     let b = src.as_bytes();
     let pos = pos.min(src.len());
@@ -237,18 +237,18 @@ fn insert_unit(src: &str, pos: usize, text: &str) -> (String, usize) {
 
 fn check_range(blocks: &[Block], s: usize, e: usize) -> Result<(), String> {
     if s >= e || !is_boundary_start(blocks, s) || !is_boundary_end(blocks, e) {
-        return Err("trecho inválido (o documento mudou?)".into());
+        return Err("invalid range (did the document change?)".into());
     }
     Ok(())
 }
 
-/// Remove colunas vazias e desfaz linhas com uma coluna só.
+/// Removes empty columns and undoes rows left with a single column.
 pub fn cleanup_rows(src: String) -> String {
     let mut src = src;
     for _ in 0..8 {
         let blocks = parse(&src);
         let rs = rows(&src, &blocks);
-        // só mexe em linhas que ficaram com coluna vazia (minipages avulsas do autor ficam como estão)
+        // only touch rows left with an empty column (the author's standalone minipages stay as they are)
         let Some(r) = rs.iter().find(|r| r.cols.iter().any(|c| c.content.is_empty())) else { break };
         let keep: Vec<&Col> = r.cols.iter().filter(|c| !c.content.is_empty()).collect();
         let rep = match keep.len() {
@@ -272,7 +272,7 @@ pub fn move_unit(src: &str, s: usize, e: usize, to: usize) -> Res {
         return Ok((src.to_string(), s));
     }
     if !is_boundary_start(&blocks, to) && to != src.len() {
-        return Err("destino inválido".into());
+        return Err("invalid destination".into());
     }
     let text = src[s..e].to_string();
     let removed = format!("{}{}", &src[..s], &src[e..]);
@@ -280,7 +280,7 @@ pub fn move_unit(src: &str, s: usize, e: usize, to: usize) -> Res {
     let b2 = parse(&removed);
     let text = if in_box(&b2, to2) { unfloat(&text) } else { text };
     let (ins, caret) = insert_unit(&removed, to2, &text);
-    // arruma a emenda onde o bloco saiu
+    // tidy the seam where the block was removed
     let cut = if to2 <= s { s + (ins.len() - removed.len()) } else { s };
     let (t1, _) = tidy(&ins, cut);
     let delta = t1.len() as isize - ins.len() as isize;
@@ -290,21 +290,21 @@ pub fn move_unit(src: &str, s: usize, e: usize, to: usize) -> Res {
     Ok((out.clone(), caret.min(out.len())))
 }
 
-/// Põe o bloco [s,e) ao lado do alvo [ts,te). Se o alvo é uma coluna,
-/// cria uma coluna nova na mesma linha.
+/// Puts block [s,e) next to target [ts,te). If the target is a column,
+/// creates a new column in the same row.
 pub fn side_by_side(src: &str, s: usize, e: usize, ts: usize, te: usize, right: bool) -> Res {
     let blocks = parse(src);
     check_range(&blocks, s, e)?;
     check_range(&blocks, ts, te)?;
     if !(e <= ts || s >= te) {
-        return Err("um bloco não pode ir ao lado dele mesmo".into());
+        return Err("a block cannot be placed next to itself".into());
     }
     let text = unfloat(src[s..e].trim());
     let removed = format!("{}{}", &src[..s], &src[e..]);
     let shift = |p: usize| if p >= e { p - (e - s) } else { p };
     let (ts2, te2) = (shift(ts), shift(te));
     let b2 = parse(&removed);
-    // o alvo é uma coluna de uma linha existente?
+    // is the target a column of an existing row?
     for r in rows(&removed, &b2) {
         if let Some(ci) = r.cols.iter().position(|c| b2[c.begin].start == ts2 && b2[c.end].end <= te2 + 1 && b2[c.end].end >= te2.saturating_sub(1)) {
             let mut cols: Vec<(f64, String)> = r.cols.iter().map(|c| (c.width, c.content.clone())).collect();
@@ -332,23 +332,23 @@ pub fn side_by_side(src: &str, s: usize, e: usize, ts: usize, te: usize, right: 
     Ok((cleanup_rows(out), caret))
 }
 
-/// Linha que contém pos.
+/// Row that contains pos.
 fn row_at(src: &str, pos: usize) -> Option<Row> {
     let blocks = parse(src);
     rows(src, &blocks).into_iter().find(|r| r.start <= pos && pos < r.end)
 }
 
 pub fn set_widths(src: &str, pos: usize, widths: &[f64]) -> Res {
-    let r = row_at(src, pos).ok_or("colunas não encontradas")?;
+    let r = row_at(src, pos).ok_or("columns not found")?;
     if widths.len() != r.cols.len() {
-        return Err("número de colunas mudou".into());
+        return Err("the number of columns changed".into());
     }
     let cols: Vec<(f64, String)> = r.cols.iter().zip(widths).map(|(c, w)| (w.clamp(0.05, 1.0), c.content.clone())).collect();
     let rep = canonical_row(&cols, r.right);
     Ok((format!("{}{}{}", &src[..r.start], rep, &src[r.end..]), r.start))
 }
 
-/// Como `canonical`; uma linha de uma coluna pode ficar à direita (\hfill antes).
+/// Like `canonical`; a single-column row can sit on the right (\hfill before it).
 pub fn canonical_row(cols: &[(f64, String)], right: bool) -> String {
     let s = canonical(cols);
     if right && cols.len() == 1 {
@@ -358,7 +358,7 @@ pub fn canonical_row(cols: &[(f64, String)], right: bool) -> String {
     }
 }
 
-/// Troca a largura opcional da primeira macro de imagem do trecho: \imagemH[0.5]{ -> \imagemH[w]{.
+/// Replaces the optional width of the first image macro in the text: \imagemH[0.5]{ -> \imagemH[w]{.
 fn set_img_opt(text: &str, name: &str, w: f64) -> String {
     let v = { let s = format!("{:.2}", w); s.trim_end_matches('0').trim_end_matches('.').to_string() };
     let with = format!("{}[", name);
@@ -381,10 +381,10 @@ fn img_opt(text: &str, name: &str) -> Option<f64> {
     text[k + with.len()..k + with.len() + e].trim().parse().ok()
 }
 
-/// Imagem à esquerda, ao centro ou à direita. Esquerda/direita: a imagem vai
-/// para uma minipage da largura dela (`\hfill` antes, se à direita), e ocupa
-/// a minipage inteira. Centro: volta a ser a imagem sozinha (centralizada).
-/// `fixed` é a macro de imagem fixa (\imagemH), `default` a largura padrão.
+/// Image on the left, center or right. Left/right: the image goes into a
+/// minipage of its own width (`\hfill` before it, if on the right) and fills
+/// the whole minipage. Center: it goes back to being a lone (centered) image.
+/// `fixed` is the fixed image macro (\imagemH), `default` the default width.
 pub fn img_align(src: &str, s: usize, e: usize, side: &str, name: &str, fixed: &str, default: f64) -> Res {
     let blocks = parse(src);
     check_range(&blocks, s, e)?;
@@ -411,7 +411,7 @@ pub fn img_align(src: &str, s: usize, e: usize, side: &str, name: &str, fixed: &
 }
 
 pub fn unrow(src: &str, pos: usize) -> Res {
-    let r = row_at(src, pos).ok_or("colunas não encontradas")?;
+    let r = row_at(src, pos).ok_or("columns not found")?;
     let body: Vec<String> = r.cols.iter().filter(|c| !c.content.is_empty()).map(|c| c.content.clone()).collect();
     let rep = format!("{}\n", body.join("\n\n"));
     let out = format!("{}{}{}", &src[..r.start], rep, &src[r.end..]);
@@ -421,23 +421,23 @@ pub fn unrow(src: &str, pos: usize) -> Res {
 }
 
 pub fn add_column(src: &str, pos: usize) -> Res {
-    let r = row_at(src, pos).ok_or("colunas não encontradas")?;
+    let r = row_at(src, pos).ok_or("columns not found")?;
     let mut cols: Vec<(f64, String)> = r.cols.iter().map(|c| (0.0, c.content.clone())).collect();
-    cols.push((0.0, "Texto da nova coluna.".into()));
+    cols.push((0.0, "New column text.".into()));
     let ws = equal_widths(cols.len());
     for (k, c) in cols.iter_mut().enumerate() {
         c.0 = ws[k];
     }
     let rep = canonical(&cols);
     let out = format!("{}{}{}", &src[..r.start], rep, &src[r.end..]);
-    let caret = r.start + rep.rfind("Texto da nova coluna.").unwrap_or(0);
+    let caret = r.start + rep.rfind("New column text.").unwrap_or(0);
     Ok((out, caret))
 }
 
 pub fn page_break(src: &str, pos: usize, cmd: &str) -> Res {
     let blocks = parse(src);
     if !is_boundary_start(&blocks, pos) {
-        return Err("posição inválida".into());
+        return Err("invalid position".into());
     }
     let line = format!("\\{}\n", cmd);
     let prefix = if pos == 0 || src[..pos].ends_with('\n') { "" } else { "\n" };
@@ -460,27 +460,27 @@ pub fn duplicate_unit(src: &str, s: usize, e: usize) -> Res {
     Ok((out, c))
 }
 
-/// Faz a definição \newcommand{\nome}[N]{...} aceitar a largura como
-/// argumento opcional: [N+1][padrão]. Devolve o novo fonte do arquivo.
+/// Makes the definition \newcommand{\name}[N]{...} accept the width as an
+/// optional argument: [N+1][default]. Returns the file's new source.
 pub fn add_width_option(src: &str, name: &str) -> Result<String, String> {
     let head = format!("\\newcommand{{\\{}}}[", name);
-    let a = src.find(&head).ok_or_else(|| format!("definição de \\{} não encontrada", name))?;
+    let a = src.find(&head).ok_or_else(|| format!("definition of \\{} not found", name))?;
     let after = &src[a + head.len()..];
-    let close = after.find(']').ok_or("definição estranha")?;
-    let n: u32 = after[..close].trim().parse().map_err(|_| "definição estranha".to_string())?;
+    let close = after.find(']').ok_or("unexpected definition")?;
+    let n: u32 = after[..close].trim().parse().map_err(|_| "unexpected definition".to_string())?;
     let rest = &after[close + 1..];
     if rest.starts_with('[') {
-        return Ok(src.to_string()); // já tem opcional
+        return Ok(src.to_string()); // already has an optional argument
     }
     let body_start = a + head.len() + close + 1;
     let p = crate::latex::P::new(src);
     if !src[body_start..].starts_with('{') {
-        return Err("definição estranha".into());
+        return Err("unexpected definition".into());
     }
-    let body_end = p.match_brace(body_start, src.len()).ok_or("definição sem fim")?;
+    let body_end = p.match_brace(body_start, src.len()).ok_or("unterminated definition")?;
     let body = &src[body_start..body_end];
-    // largura atual: primeiro "X\linewidth" do corpo
-    let k = body.find("\\linewidth").ok_or("a macro não usa \\linewidth")?;
+    // current width: first "X\linewidth" in the body
+    let k = body.find("\\linewidth").ok_or("the macro does not use \\linewidth")?;
     let num: String = body[..k].chars().rev().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<Vec<_>>().into_iter().rev().collect();
     let default = if num.is_empty() { "1".to_string() } else { num.clone() };
     let mut nb = body.to_string();
@@ -495,8 +495,8 @@ pub fn add_width_option(src: &str, name: &str) -> Result<String, String> {
 pub const SIZES: &[&str] = &["tiny", "scriptsize", "footnotesize", "small", "normalsize", "large", "Large", "LARGE"];
 pub const ALIGNS: &[&str] = &["raggedright", "centering", "raggedleft"];
 
-/// Tira as camadas \begin{small}...\end{small} / \begin{centering}... que
-/// envolvem o trecho inteiro. Devolve (camadas de fora para dentro, miolo).
+/// Strips the \begin{small}...\end{small} / \begin{centering}... layers that
+/// wrap the whole text. Returns (layers from outside in, core).
 fn layers(text: &str) -> (Vec<String>, String) {
     let mut envs = vec![];
     let mut t = text.trim().to_string();
@@ -522,17 +522,17 @@ fn wrap_layers(envs: &[String], inner: &str) -> String {
     s
 }
 
-/// Tamanho da letra ("size") ou alinhamento ("align") de um bloco inteiro.
-/// "normalsize" / "justify" tiram a camada.
+/// Font size ("size") or alignment ("align") of a whole block.
+/// "normalsize" / "justify" remove the layer.
 pub fn set_decl(src: &str, s: usize, e: usize, kind: &str, value: &str) -> Res {
     let blocks = parse(src);
     check_range(&blocks, s, e)?;
     let set: &[&str] = if kind == "size" { SIZES } else { ALIGNS };
     if !set.contains(&value) && value != "justify" {
-        return Err("valor inválido".into());
+        return Err("invalid value".into());
     }
-    // o bloco já está dentro de \begin{small}/\begin{centering} só dele: usa o
-    // envoltório inteiro (senão as camadas se acumulam uma dentro da outra)
+    // the block is already inside its own \begin{small}/\begin{centering}: use
+    // the whole wrapper (otherwise the layers pile up one inside the other)
     let (mut s, mut e) = (s, e);
     loop {
         let prev = blocks.iter().rposition(|b| b.end <= s && b.kind != "blank");
@@ -551,7 +551,7 @@ pub fn set_decl(src: &str, s: usize, e: usize, kind: &str, value: &str) -> Res {
     envs.retain(|x| !set.contains(&x.as_str()));
     let keep = !(value == "normalsize" || value == "justify");
     if keep {
-        // alinhamento por fora, tamanho por dentro
+        // alignment outside, size inside
         if kind == "align" {
             envs.insert(0, value.to_string());
         } else {
@@ -566,7 +566,7 @@ pub fn set_decl(src: &str, s: usize, e: usize, kind: &str, value: &str) -> Res {
     Ok((out, s))
 }
 
-/// Altura de um \vspace{...} em linhas (\baselineskip); None se não for um.
+/// Height of a \vspace{...} in lines (\baselineskip); None if it is not one.
 pub fn vspace_lines(t: &str) -> Option<f64> {
     let t = t.trim();
     let r = t.strip_prefix("\\vspace*{").or_else(|| t.strip_prefix("\\vspace{"))?.strip_suffix('}')?;
@@ -584,7 +584,7 @@ fn fmt_lines(l: f64) -> String {
     if s == "1" { String::new() } else { s }
 }
 
-/// Espaço vertical antes ou depois do bloco [s,e), em linhas. 0 tira.
+/// Vertical space before or after block [s,e), in lines. 0 removes it.
 pub fn set_vspace(src: &str, s: usize, e: usize, side: &str, lines: f64) -> Res {
     let blocks = parse(src);
     check_range(&blocks, s, e)?;
@@ -600,7 +600,7 @@ pub fn set_vspace(src: &str, s: usize, e: usize, side: &str, lines: f64) -> Res 
         let rep = if zero { String::new() } else { format!("{}\n", text) };
         let out = format!("{}{}{}", &src[..a], rep, &src[z..]);
         let (out, c) = tidy(&out, a);
-        // o cursor vai para o espaço (ou, se ele saiu, para o bloco)
+        // the caret goes to the space (or, if it was removed, to the block)
         let caret = if !zero { a } else if side == "before" { c } else { s };
         return Ok((out.clone(), caret.min(out.len())));
     }
@@ -612,7 +612,7 @@ pub fn set_vspace(src: &str, s: usize, e: usize, side: &str, lines: f64) -> Res 
     Ok((out, c))
 }
 
-/// Largura do bloco: vira uma "linha" de uma coluna só (minipage). 1 desfaz.
+/// Block width: turns it into a single-column "row" (minipage). 1 undoes it.
 pub fn block_width(src: &str, s: usize, e: usize, w: f64) -> Res {
     let blocks = parse(src);
     check_range(&blocks, s, e)?;
@@ -632,9 +632,9 @@ pub fn block_width(src: &str, s: usize, e: usize, w: f64) -> Res {
     Ok((out, s))
 }
 
-/// Inverte a ordem das colunas de uma linha (imagem à esquerda <-> à direita).
+/// Reverses the column order of a row (image on the left <-> on the right).
 pub fn swap_cols(src: &str, pos: usize) -> Res {
-    let r = row_at(src, pos).ok_or("colunas não encontradas")?;
+    let r = row_at(src, pos).ok_or("columns not found")?;
     let cols: Vec<(f64, String)> = r.cols.iter().rev().map(|c| (c.width, c.content.clone())).collect();
     let rep = canonical(&cols);
     Ok((format!("{}{}{}", &src[..r.start], rep, &src[r.end..]), r.start))
@@ -655,7 +655,7 @@ mod tests {
         let p: Vec<&Block> = b.iter().filter(|x| x.kind == "para").collect();
         let (row, _) = side_by_side(&out, p[1].start, p[1].end, p[0].start, p[0].end, true).unwrap();
         assert!(row.contains("\\begin{minipage}[t]{0.48\\linewidth}\n\\vspace{0pt}\n\nC tres.\n\\end{minipage}\\hfill\n\\begin{minipage}[t]{0.48\\linewidth}\n\\vspace{0pt}\n\nA um.\n\\end{minipage}\\par\n"), "{}", row);
-        // a linha volta a ser lida com o mesmo conteúdo
+        // the row is read back with the same content
         let rb0 = parse(&row);
         let r0 = &rows(&row, &rb0)[0];
         assert_eq!(r0.cols[0].content, "C tres.");
@@ -678,7 +678,7 @@ mod tests {
         let ob = parse(&o);
         let (o2, _) = set_decl(&o, ob[0].start, ob.iter().find(|x| x.kind == "end").unwrap().end, "align", "centering").unwrap();
         assert_eq!(o2, "\\begin{centering}\n\\begin{small}\nA um.\n\n\\end{small}\n\n\\end{centering}\n\nB dois.\n");
-        // de novo, mas pelo parágrafo de dentro: troca, não aninha
+        // again, but via the inner paragraph: replaces, does not nest
         let ob = parse(&o2);
         let inner = ob.iter().find(|x| x.kind == "para").unwrap();
         let (o2b, _) = set_decl(&o2, inner.start, inner.end, "align", "raggedleft").unwrap();
@@ -687,7 +687,7 @@ mod tests {
         let last_end = ob.iter().rposition(|x| x.kind == "end").unwrap();
         let (o3, _) = set_decl(&o2, 0, ob[last_end].end, "size", "normalsize").unwrap();
         assert_eq!(o3, "\\begin{centering}\nA um.\n\n\\end{centering}\n\nB dois.\n");
-        // espaço depois do primeiro parágrafo
+        // space after the first paragraph
         let (v, _) = set_vspace(s, p[0].start, p[0].end, "after", 1.0).unwrap();
         assert_eq!(v, "A um.\n\n\\vspace{\\baselineskip}\n\nB dois.\n");
         let vb = parse(&v);
@@ -698,7 +698,7 @@ mod tests {
         let q: Vec<&Block> = vb.iter().filter(|x| x.kind == "para").collect();
         let (v3, _) = set_vspace(&v2, q[2].start, q[2].end, "before", 0.0).unwrap();
         assert_eq!(v3, s);
-        // largura de bloco
+        // block width
         let (w, _) = block_width(s, p[1].start, p[1].end, 0.6).unwrap();
         assert!(w.contains("\\begin{minipage}[t]{0.60\\linewidth}\n\\vspace{0pt}\n\nB dois.\n\\end{minipage}\\par\n"), "{}", w);
         let wb = parse(&w);
@@ -714,13 +714,13 @@ mod tests {
         let p: Vec<&Block> = b.iter().filter(|x| x.kind == "para").collect();
         let (r, _) = img_align(s, p[1].start, p[1].end, "right", "\\imagem", "\\imagemH", 0.92).unwrap();
         assert!(r.contains("\\par\\noindent\\hfill\n\\begin{minipage}[t]{0.50\\linewidth}\n\\vspace{0pt}\n\n\\imagemH[1]{x}{d}{c}\n\\end{minipage}\\par\n"), "{}", r);
-        // largura muda e continua à direita
+        // width changes and it stays on the right
         let rb = parse(&r);
         let row = &rows(&r, &rb)[0];
         assert!(row.right);
         let (r2, _) = set_widths(&r, row.start, &[0.4]).unwrap();
         assert!(r2.contains("\\par\\noindent\\hfill\n\\begin{minipage}[t]{0.40\\linewidth}"), "{}", r2);
-        // de volta ao centro
+        // back to the center
         let rb = parse(&r2);
         let row = &rows(&r2, &rb)[0];
         let (r3, _) = img_align(&r2, row.start, row.end, "center", "\\imagemH", "\\imagemH", 0.92).unwrap();

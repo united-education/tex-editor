@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,61 +18,61 @@
 </head>
 <body>
 <header id="bar">
-  <button id="b-files" class="tb" title="Arquivos">☰</button>
-  <div id="title"><span id="fname">—</span><span id="dirty" title="Alterações não salvas"></span></div>
+  <button id="b-files" class="tb" title="Files">☰</button>
+  <div id="title"><span id="fname">—</span><span id="dirty" title="Unsaved changes"></span></div>
   <div class="sep"></div>
-  <select id="style" title="Estilo do parágrafo">
-    <option value="para">Parágrafo</option>
-    <option value="chapter">Capítulo</option>
-    <option value="section">Seção</option>
-    <option value="subsection">Subseção</option>
-    <option value="subsection*">Subseção (sem número)</option>
-    <option value="subsubsection">Subsubseção</option>
+  <select id="style" title="Paragraph style">
+    <option value="para">Paragraph</option>
+    <option value="chapter">Chapter</option>
+    <option value="section">Section</option>
+    <option value="subsection">Subsection</option>
+    <option value="subsection*">Subsection (unnumbered)</option>
+    <option value="subsubsection">Subsubsection</option>
   </select>
-  <button class="tb fmt" data-cmd="bold" title="Negrito (Ctrl+B)"><b>N</b></button>
-  <button class="tb fmt" data-cmd="italic" title="Itálico (Ctrl+I)"><i>I</i></button>
-  <button class="tb fmt" data-cmd="underline" title="Sublinhado (Ctrl+U)"><u>S</u></button>
-  <button class="tb fmt" data-cmd="superscript" title="Sobrescrito (Ctrl+Shift+=)">x²</button>
-  <button class="tb fmt" data-cmd="subscript" title="Subscrito (Ctrl+=)">x₂</button>
-  <button class="tb" id="b-math" title="Inserir fórmula (Ctrl+M)">∑</button>
+  <button class="tb fmt" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+  <button class="tb fmt" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+  <button class="tb fmt" data-cmd="underline" title="Underline (Ctrl+U)"><u>U</u></button>
+  <button class="tb fmt" data-cmd="superscript" title="Superscript (Ctrl+Shift+=)">x²</button>
+  <button class="tb fmt" data-cmd="subscript" title="Subscript (Ctrl+=)">x₂</button>
+  <button class="tb" id="b-math" title="Insert formula (Ctrl+M)">∑</button>
   <div class="sep"></div>
-  <button class="tb" id="b-undo" title="Desfazer (Ctrl+Z)">↶</button>
-  <button class="tb" id="b-redo" title="Refazer (Ctrl+Y)">↷</button>
+  <button class="tb" id="b-undo" title="Undo (Ctrl+Z)">↶</button>
+  <button class="tb" id="b-redo" title="Redo (Ctrl+Y)">↷</button>
   <div class="sep"></div>
-  <button class="tb" id="b-codes" title="Mostrar códigos ocultos (comentários, rótulos, espaçamentos)">¶</button>
-  <button class="tb wide" id="b-pages" title="Mostrar as páginas do PDF ao lado">PDF</button>
-  <span class="zoom" title="Zoom da página no editor">
+  <button class="tb" id="b-codes" title="Show hidden codes (comments, labels, spacing)">¶</button>
+  <button class="tb wide" id="b-pages" title="Show the PDF pages alongside">PDF</button>
+  <span class="zoom" title="Page zoom in the editor">
     <button class="tb" id="z-out">−</button><span id="zoom-v">—</span><button class="tb" id="z-in">+</button>
-    <button class="tb wide" id="z-fit" title="Ajustar à largura">Ajustar</button>
+    <button class="tb wide" id="z-fit" title="Fit to width">Fit</button>
   </span>
-  <button class="tb wide" id="b-source" title="Mostrar o fonte .tex ao lado">Fonte</button>
-  <button class="tb wide" id="b-diff" title="Ver o que mudou desde o último salvamento">Alterações</button>
+  <button class="tb wide" id="b-source" title="Show the .tex source alongside">Source</button>
+  <button class="tb wide" id="b-diff" title="See what changed since the last save">Changes</button>
   <div class="grow"></div>
-  <button id="b-build" class="play" disabled>▶ Compilar</button>
-  <button id="build" class="build" title="Estado da compilação">—</button>
+  <button id="b-build" class="play" disabled>▶ Compile</button>
+  <button id="build" class="build" title="Compile status">—</button>
   <span id="status"></span>
-  <button class="tb wide" id="b-saveas" title="Salvar como… (Ctrl+Shift+S)">Salvar como…</button>
-  <button class="tb primary" id="b-save" title="Salvar (Ctrl+S)">Salvar</button>
+  <button class="tb wide" id="b-saveas" title="Save as… (Ctrl+Shift+S)">Save as…</button>
+  <button class="tb primary" id="b-save" title="Save (Ctrl+S)">Save</button>
 </header>
 <div id="props"></div>
 <div id="banner" hidden></div>
 <main id="main">
   <aside id="files">
-    <input id="filter" placeholder="Filtrar arquivos…" spellcheck="false">
+    <input id="filter" placeholder="Filter files…" spellcheck="false">
     <div id="tree"></div>
   </aside>
   <section id="doc"><div id="page" lang="pt-BR" spellcheck="true"></div></section>
   <aside id="pages" hidden>
-    <div class="src-head"><span id="pages-title">Páginas</span></div>
+    <div class="src-head"><span id="pages-title">Pages</span></div>
     <div id="pages-list"></div>
   </aside>
   <aside id="source" hidden>
     <div class="src-head">
-      <span>Fonte .tex</span>
+      <span>.tex source</span>
       <div class="grow"></div>
-      <button class="tb wide" id="b-src-edit">Editar fonte</button>
-      <button class="tb wide primary" id="b-src-apply" hidden>Aplicar</button>
-      <button class="tb wide" id="b-src-cancel" hidden>Cancelar</button>
+      <button class="tb wide" id="b-src-edit">Edit source</button>
+      <button class="tb wide primary" id="b-src-apply" hidden>Apply</button>
+      <button class="tb wide" id="b-src-cancel" hidden>Cancel</button>
     </div>
     <pre id="src-view"></pre>
     <textarea id="src-edit" spellcheck="false" hidden></textarea>
@@ -84,11 +84,11 @@
     <textarea id="m-src" spellcheck="false"></textarea>
     <div id="m-prev"></div>
     <div class="d-foot">
-      <button class="tb wide danger" id="m-del">Remover</button>
+      <button class="tb wide danger" id="m-del">Remove</button>
       <div class="grow"></div>
-      <span class="hint">Ctrl+Enter salva · Esc cancela</span>
-      <button class="tb wide" id="m-cancel">Cancelar</button>
-      <button class="tb wide primary" id="m-ok">Aplicar</button>
+      <span class="hint">Ctrl+Enter saves · Esc cancels</span>
+      <button class="tb wide" id="m-cancel">Cancel</button>
+      <button class="tb wide primary" id="m-ok">Apply</button>
     </div>
   </div>
 </div>

@@ -1,6 +1,6 @@
 'use strict';
-// Páginas: compila em segundo plano (tectonic + SyncTeX), mostra o PDF real
-// ao lado e marca no texto onde começa cada página.
+// Pages: builds in the background (tectonic + SyncTeX), shows the real PDF
+// alongside and marks in the text where each page starts.
 
 const PG = {
   layout: null, seq: 0, pdf: null, pdfSeq: 0, main: null, status: null,
@@ -43,12 +43,12 @@ function setBuildStatus(st) {
   PG.status = st;
   const b = $('#build');
   b.className = 'build';
-  if (st.running) { b.textContent = 'Compilando…'; b.classList.add('run'); }
-  else if (st.nomain) { b.textContent = 'Sem arquivo principal'; }
-  else if (st.failed) { b.textContent = '⚠ Erro na compilação'; b.classList.add('err'); }
-  else if (st.ok_seq) { b.textContent = `${st.pages} págs · ${(st.ms / 1000).toFixed(0)} s`; b.classList.add('ok'); }
+  if (st.running) { b.textContent = 'Compiling…'; b.classList.add('run'); }
+  else if (st.nomain) { b.textContent = 'No main file'; }
+  else if (st.failed) { b.textContent = '⚠ Compile error'; b.classList.add('err'); }
+  else if (st.ok_seq) { b.textContent = `${st.pages} pp. · ${(st.ms / 1000).toFixed(0)} s`; b.classList.add('ok'); }
   else b.textContent = '—';
-  b.title = st.main ? 'Compila ' + st.main : '';
+  b.title = st.main ? 'Compiles ' + st.main : '';
   markErrors();
   refreshPlay();
 }
@@ -80,8 +80,8 @@ function pdfjs() {
   if (pdfReady) return pdfReady;
   pdfReady = (async () => {
     for (let i = 0; i < 100 && !window.pdfjsLib; i++) await new Promise(r => setTimeout(r, 50));
-    if (!window.pdfjsLib) throw new Error('pdf.js não carregou (sem internet?)');
-    // o worker vem da CDN; via blob ele roda na mesma origem
+    if (!window.pdfjsLib) throw new Error('pdf.js failed to load (no internet?)');
+    // the worker comes from the CDN; via a blob it runs on the same origin
     const src = await (await fetch('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js')).text();
     pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
     return pdfjsLib;
@@ -125,7 +125,7 @@ function buildPageShells() {
     sh.dataset.p = p;
     sh.style.width = w + 'px';
     sh.style.height = (ph * PG.scale) + 'px';
-    // mantém o desenho antigo até o novo ficar pronto (sem piscar)
+    // keep the old drawing until the new one is ready (no flicker)
     const prev = oldShells.get(p) && oldShells.get(p).querySelector('canvas');
     if (prev) { prev.classList.add('stale'); sh.append(prev); }
     const lab = el('div', 'pg-n', String(p));
@@ -136,7 +136,7 @@ function buildPageShells() {
     PG.observer.observe(sh);
   }
   list.scrollTop = keepTop;
-  $('#pages-title').textContent = `Páginas (${n})`;
+  $('#pages-title').textContent = `Pages (${n})`;
   paintOverlays();
 }
 
@@ -157,7 +157,7 @@ async function renderPage(p) {
   sh.prepend(c);
 }
 
-// ocupação: do topo da mancha até o fim do conteúdo da página
+// fill: from the top of the text block to the end of the page content
 function fillOf(p) {
   const L = PG.layout;
   if (!L || !L.fill) return null;
@@ -168,7 +168,7 @@ function fillOf(p) {
   return Math.max(0, Math.min(1, (L.fill[p - 1][1] - top) / (bottom - top)));
 }
 
-// ------------------------------------------------- blocos <-> páginas
+// ------------------------------------------------- blocks <-> pages
 function idsOfUnit(u) {
   if (!u) return [];
   if (u.dataset.begin != null && u.dataset.end != null) {
@@ -185,7 +185,7 @@ function rectsOf(ids) {
   const out = [];
   if (!PG.rects) return out;
   for (const id of ids) for (const r of PG.rects.get(id) || []) out.push(r);
-  // um retângulo por página
+  // one rectangle per page
   const per = new Map();
   for (const r of out) {
     const k = r[0];
@@ -211,7 +211,7 @@ function drawRects(cls, rects) {
   }
 }
 
-// o PDF ao lado é só para ver: sem destaques, sem cliques
+// the PDF alongside is view-only: no highlights, no clicks
 function paintOverlays() {
   return;
   drawRects('r-focus', PG.focusIds ? rectsOf(PG.focusIds) : []);
@@ -229,7 +229,7 @@ function pageScrollTo(p, yBp) {
   if (top < list.scrollTop || top > list.scrollTop + list.clientHeight - 120) list.scrollTo({ top, behavior: 'smooth' });
 }
 
-// bloco do editor ganhou foco -> destaca no PDF
+// editor block got focus -> highlight it in the PDF
 function onEditorFocusUnit(u) {
   return;
   if (!u || u === PG.lastFocusUnit) return;
@@ -281,13 +281,13 @@ function onPageHover(e) {
   paintHover(id == null ? null : [id]);
 }
 
-// ------------------------------------------- modo página no editor
-// O editor usa as medidas que o LaTeX informou (mancha, corpo, entrelinha,
-// margens) e a mesma fonte do PDF. O fim de cada página aparece com o espaço
-// que sobrou em branco, na mesma escala.
+// ------------------------------------------- page mode in the editor
+// The editor uses the measurements LaTeX reported (text block, font size,
+// baseline skip, margins) and the same font as the PDF. The end of each page
+// shows the blank space left over, at the same scale.
 const BP = 72 / 72.27; // pt -> bp
-PG.zoom = 0; // 0 = ajusta à largura
-PG.px = 1; // px por bp
+PG.zoom = 0; // 0 = fit to width
+PG.px = 1; // px per bp
 
 function applyGeometry() {
   const L = PG.layout;
@@ -309,8 +309,8 @@ function applyGeometry() {
     lineHeight: String(g.bs / g.fs),
   });
   page.style.setProperty('--bs', (g.bs * BP * s).toFixed(3) + 'px');
-  page.style.setProperty('--pt', (BP * s).toFixed(4) + 'px'); // 1 pt do TeX na tela
-  page.style.setProperty('--ex', (0.4306 * g.fs * BP * s).toFixed(3) + 'px'); // 1 ex da Latin Modern
+  page.style.setProperty('--pt', (BP * s).toFixed(4) + 'px'); // 1 TeX pt on screen
+  page.style.setProperty('--ex', (0.4306 * g.fs * BP * s).toFixed(3) + 'px'); // 1 ex of Latin Modern
   page.style.setProperty('--pi', (g.pi * BP * s).toFixed(3) + 'px');
   page.style.setProperty('--ml', (left * s) + 'px');
   page.style.setProperty('--mr', (right * s) + 'px');
@@ -324,16 +324,16 @@ function setZoom(z) {
   if (applyGeometry()) placeBands();
 }
 
-const cm = bp => (bp / 72 * 2.54).toFixed(1).replace('.', ',') + ' cm';
+const cm = bp => (bp / 72 * 2.54).toFixed(1) + ' cm';
 
 function leafPages(e) {
   const rs = PG.rects && PG.rects.get(+e.dataset.id);
   if (!rs || !rs.length) return null;
   let a = Infinity, b = 0;
   for (const r of rs) { a = Math.min(a, r[0]); b = Math.max(b, r[0]); }
-  // só parágrafos e itens se dividem entre páginas; num título ou no começo de
-  // uma caixa, os registros de páginas seguintes são do que vem depois (a
-  // moldura da caixa é desenhada no fim dela)
+  // only paragraphs and items split across pages; in a heading or at the start
+  // of a box, records on later pages belong to what comes after (the box
+  // frame is drawn at its end)
   if (!e.matches('.blk.para, .blk.item')) b = a;
   return { a, b, rs };
 }
@@ -350,7 +350,7 @@ function firstUnit(p) {
   for (const c of p.children) if (!NOT_UNIT.some(k => c.classList.contains(k))) return c;
   return null;
 }
-// onde a faixa entra: antes da caixa/lista/linha que começa a página
+// where the band goes: before the box/list/row that starts the page
 function bandAnchor(e) {
   let a = e.classList.contains('env-h') ? e.parentElement : e;
   for (let guard = 0; guard < 20; guard++) {
@@ -372,7 +372,7 @@ function freeAt(k) {
   return f ? Math.max(0, (g.top + g.th) * BP - f[1]) : 0;
 }
 
-// fim da página k (+ começo da próxima)
+// end of page k (+ start of the next)
 function makeBand(k, next, tag = 'div') {
   const L = PG.layout, g = L.geom, s = PG.px;
   const band = el(tag, (tag === 'span' ? 'pgx ' : '') + 'pband' + (L.stale ? ' stale' : ''));
@@ -383,8 +383,8 @@ function makeBand(k, next, tag = 'div') {
   bl.style.height = (free * s).toFixed(1) + 'px';
   if (free > 8) {
     bl.classList.add('free');
-    bl.append(el('span', 'pb-free', `${cm(free)} livres no fim da página ${k}`));
-    bl.title = 'Espaço em branco no PDF. Arraste um bloco para cá para aproveitá-lo.';
+    bl.append(el('span', 'pb-free', `${cm(free)} free at the end of page ${k}`));
+    bl.title = 'Blank space in the PDF. Drag a block here to use it.';
   }
   const foot = el('span', 'pb-foot');
   foot.style.height = ((L.page_h - (g.top + g.th) * BP) * s).toFixed(1) + 'px';
@@ -394,13 +394,13 @@ function makeBand(k, next, tag = 'div') {
     band.append(el('span', 'pb-gap'));
     const head = el('span', 'pb-head');
     head.style.height = (g.top * BP * s).toFixed(1) + 'px';
-    const lab = el('span', 'pb-label', `Página ${next}`);
+    const lab = el('span', 'pb-label', `Page ${next}`);
     if (next > k + 1) {
       const skipped = [];
       for (let p = k + 1; p < next; p++) skipped.push(p);
       const figs = skipped.every(p => PG.floatPages && PG.floatPages.has(p));
-      const which = skipped.length > 1 ? `páginas ${k + 1}–${next - 1}` : `página ${k + 1}`;
-      lab.append(el('span', 'pb-skip', ` (antes: ${which}, ${figs ? 'só com figuras' : 'com conteúdo de outro arquivo ou figuras'})`));
+      const which = skipped.length > 1 ? `pages ${k + 1}–${next - 1}` : `page ${k + 1}`;
+      lab.append(el('span', 'pb-skip', ` (before: ${which}, ${figs ? 'figures only' : 'content from another file or figures'})`));
     }
     head.append(lab);
     band.dataset.next = next;
@@ -410,7 +410,7 @@ function makeBand(k, next, tag = 'div') {
   return band;
 }
 
-// alinha a faixa às bordas da página, mesmo dentro de caixas
+// align the band with the page edges, even inside boxes
 function stretchBand(band) {
   const pr = $('#page').getBoundingClientRect();
   const br = band.getBoundingClientRect();
@@ -418,7 +418,7 @@ function stretchBand(band) {
   band.style.width = pr.width + 'px';
 }
 
-// linhas visuais de um parágrafo no editor: [{top, x}]
+// visual lines of a paragraph in the editor: [{top, x}]
 function editorLines(blk) {
   const r = document.createRange();
   r.selectNodeContents(blk);
@@ -431,8 +431,8 @@ function editorLines(blk) {
   return tops.sort((a, b) => a - b);
 }
 
-// primeiro caractere (nó de texto, offset) cuja linha começa em y >= top;
-// busca binária nos caracteres (funciona fora da tela, ao contrário de
+// first character (text node, offset) whose line starts at y >= top;
+// binary search over the characters (works off-screen, unlike
 // caretRangeFromPoint)
 function charAtLine(blk, top) {
   const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
@@ -454,11 +454,11 @@ function charAtLine(blk, top) {
   if (!total || topOf(total - 1) < top) return null;
   let lo = 0, hi = total - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (topOf(m) >= top) hi = m; else lo = m + 1; }
-  // não corta no meio de um espaço: começa na palavra
+  // don't cut in the middle of a space: start at the word
   return at(lo);
 }
 
-// quebra de página no meio de um parágrafo: a faixa entra antes da linha certa
+// page break in the middle of a paragraph: the band goes before the right line
 function splitLeaf(e, lp, from, to) {
   const g = PG.layout.geom;
   const bs = g.bs * BP, fs = g.fs * BP;
@@ -468,7 +468,7 @@ function splitLeaf(e, lp, from, to) {
   for (let k = from; k < to; k++) {
     const r = lp.rs.filter(x => x[0] === k);
     if (!r.length) continue;
-    // linhas impressas nesta página: pelas linhas de base do SyncTeX; senão, pela altura
+    // lines printed on this page: from the SyncTeX baselines; otherwise, from the height
     const counted = PG.lines && PG.lines.get(+e.dataset.id) && PG.lines.get(+e.dataset.id).get(k);
     const y0 = Math.min(...r.map(x => x[2])), y1 = Math.max(...r.map(x => x[4]));
     lines += counted || Math.max(1, Math.round((y1 - y0 - fs) / bs) + 1);
@@ -476,7 +476,7 @@ function splitLeaf(e, lp, from, to) {
     const pos = charAtLine(e, tops[lines] - 1);
     if (pos) cuts.push({ k, pos });
   }
-  // de trás para frente, para as posições não mudarem
+  // back to front, so the positions don't shift
   for (const c of cuts.reverse()) {
     const band = makeBand(c.k, c.k + 1, 'span');
     const [t, o] = c.pos;
@@ -488,13 +488,13 @@ function splitLeaf(e, lp, from, to) {
   return cuts.length > 0;
 }
 
-// --- quebras pelo texto do PDF: a primeira linha de cada página (pdf.js) é
-// procurada no texto do editor; a faixa entra exatamente ali
+// --- breaks from the PDF text: the first line of each page (pdf.js) is
+// searched for in the editor text; the band goes exactly there
 const normTxt = s => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 async function loadPageKeys() {
   const seq = PG.seq, L = PG.layout;
-  // a compilação é numerada por arquivo principal: a chave leva os dois
+  // builds are numbered per main file: the key carries both
   const tag = PG.main + "#" + seq;
   if (!L || !L.geom || PG.keysSeq === tag || PG.keysLoading === tag) return;
   PG.keysLoading = tag;
@@ -522,22 +522,22 @@ async function loadPageKeys() {
     PG.keys = keys;
     PG.keysSeq = tag;
     placeBands();
-  } catch (_) { /* fica com o SyncTeX */ } finally { if (PG.keysLoading === tag) PG.keysLoading = 0; }
+  } catch (_) { /* stay with SyncTeX */ } finally { if (PG.keysLoading === tag) PG.keysLoading = 0; }
 }
 
-// texto do editor, só letras e números, com a origem de cada caractere
+// editor text, letters and digits only, with the origin of each character
 function textStream(leaves) {
   const map = [];
   let s = '';
   for (const e of leaves) {
     if (isFloatLeaf(e)) continue;
     if (!e.matches('.blk')) {
-      // título de caixa, tabela: o texto conta, mas a quebra é antes do bloco
+      // box title, table: the text counts, but the break goes before the block
       const t = normTxt(e.classList.contains('env-h') ? (e.firstChild ? e.firstChild.textContent : '') : e.textContent);
       for (const c of t) { s += c; map.push([e, null, 0]); }
       continue;
     }
-    // texto editável + o que as fórmulas e grandezas mostram (o PDF também tem)
+    // editable text + what formulas and quantities display (the PDF has it too)
     const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
       acceptNode: x => x.nodeType === 1
         ? (x.matches('.pgx, .mhide, .mname, .mraw, .mchip, .fslot') ? NodeFilter.FILTER_REJECT : x.matches('.atom.k-math, .atom.k-ce, .atom.k-si, .atom.k-sym') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)
@@ -560,7 +560,7 @@ function textStream(leaves) {
   return { s, map };
 }
 
-// devolve a última página posta no editor, ou null se não deu
+// returns the last page placed in the editor, or null if it failed
 function textBreaks(leaves, firstPage, bands) {
   const { s, map } = textStream(leaves);
   if (!s) return null;
@@ -568,10 +568,10 @@ function textBreaks(leaves, firstPage, bands) {
   const cuts = [];
   let cursor = 0, last = firstPage;
   for (let p = firstPage + 1; p <= L.pages; p++) {
-    // do mais exato ao mais solto: duas linhas inteiras, uma linha, o começo dela.
-    // A linha pode começar com um rótulo que não está no texto ("(c)", "1.").
+    // from strictest to loosest: two whole lines, one line, its beginning.
+    // The line may start with a label that is not in the text ("(c)", "1.").
     const rows = PG.keys.get(p) || [];
-    // uma página tem ~3 mil letras: um trecho curto só vale se estiver perto
+    // a page has ~3k letters: a short snippet only counts if it is nearby
     const find = k => {
       const i = k.length >= 8 ? s.indexOf(k, cursor) : -1;
       const win = k.length >= 40 ? 20000 : k.length >= 20 ? 9000 : 3500;
@@ -595,8 +595,8 @@ function textBreaks(leaves, firstPage, bands) {
       if (best >= 0) break;
     }
     if (best < 0) continue;
-    // achou pela 2a, 3a linha: volta o tamanho das linhas de texto anteriores
-    // (legendas de figura flutuante não estão no texto do editor)
+    // found via the 2nd/3rd line: step back by the length of the previous text lines
+    // (float captions are not in the editor text; the regex matches the PDF's caption prefix)
     let back = 0;
     for (let q = 0; q < row; q++) if (!/^(figura|tabela)\d/.test(rows[q])) back += rows[q].length;
     best = Math.max(cursor, best - back);
@@ -606,7 +606,7 @@ function textBreaks(leaves, firstPage, bands) {
     last = p;
     cursor = best + 1;
   }
-  // de trás para frente: inserir não muda as posições anteriores
+  // back to front: inserting doesn't shift earlier positions
   for (const c of cuts.reverse()) {
     if (c.clean || !c.node) {
       const b = makeBand(c.k, c.next);
@@ -624,11 +624,11 @@ function textBreaks(leaves, firstPage, bands) {
   return last;
 }
 
-// --- figuras flutuantes onde o LaTeX as pôs: o elemento vai (só na tela) para
-// a página e a altura do PDF; um marcador guarda o lugar dele no texto
+// --- floating figures where LaTeX put them: the element moves (on screen only)
+// to the PDF's page and height; a marker keeps its place in the text
 function restoreFloats() {
   for (const m of PG.moved || []) {
-    // o elemento pode ter sido redesenhado dentro da ilha: usa o atual
+    // the element may have been redrawn inside the island: use the current one
     const cur = (m.slot && m.slot.firstElementChild) || m.el;
     if (m.home.isConnected) m.home.replaceWith(cur);
   }
@@ -650,25 +650,25 @@ function placeFloats(leaves) {
     const fp = pos(f);
     if (!fp) continue;
     const unit = f.closest('#page > *') === f ? f : (unitOf(f) || f);
-    // primeiro bloco do texto, nessa página, que fica abaixo da figura
+    // first text block on that page that sits below the figure
     let target = null, inside = null;
     for (const e of flow) {
       const rs = (PG.rects.get(+e.dataset.id) || []).filter(r => r[0] === fp.p);
       if (!rs.length || Math.min(...rs.map(r => r[2])) <= fp.y) continue;
       const first = Math.min(...PG.rects.get(+e.dataset.id).map(r => r[0]));
       if (first < fp.p) {
-        // parágrafo que vem da página anterior: a figura entra logo depois da quebra
+        // paragraph continued from the previous page: the figure goes right after the break
         inside = e.querySelector(`.pgx.pband[data-next="${fp.p}"]`);
         if (!inside) continue;
       } else target = bandAnchor(e);
       break;
     }
     if (!target && !inside) {
-      // abaixo de todo o texto da página: no fim dela
+      // below all the text on the page: at its end
       let end = page.querySelector(`.pband[data-p="${fp.p}"]`);
       if (!end) {
-        // página só de figuras (o LaTeX juntou as flutuantes numa página): a
-        // faixa "k -> n" que pula essa página vira "k -> p" + figura + "p -> n"
+        // figures-only page (LaTeX gathered the floats on one page): the
+        // "k -> n" band that skips that page becomes "k -> p" + figure + "p -> n"
         const skip = [...page.querySelectorAll('.pband[data-next]')].find(b => +b.dataset.p < fp.p && +b.dataset.next > fp.p);
         if (!skip || unit.contains(skip)) continue;
         const tag = skip.classList.contains('pgx') ? 'span' : 'div';
@@ -692,7 +692,7 @@ function placeFloats(leaves) {
   return added;
 }
 
-// dentro de um parágrafo a figura vai numa "ilha" que o parágrafo não lê
+// inside a paragraph the figure goes in an "island" the paragraph doesn't read
 function slotFor(unit, island = true) {
   const home = el('span', 'fhome');
   home.hidden = true;
@@ -713,7 +713,7 @@ function placeBands() {
   const L = PG.layout;
   if (!L || !L.geom) return placeMarkers();
   if (!document.body.classList.contains('pageview') && !applyGeometry()) return;
-  // guarda o cursor (as faixas mexem nos nós de texto)
+  // save the caret (bands modify the text nodes)
   const act = curBlock();
   const off = act ? getFlat(act) : null;
   const leaves = [...page.querySelectorAll('[data-id]')].filter(e => !e.classList.contains('glue') && !e.classList.contains('comment') && !e.closest('.pgx'));
@@ -726,16 +726,16 @@ function placeBands() {
   }
   for (const e of leaves) {
     const lp = isFloatLeaf(e) && leafPages(e);
-    // figura flutuante: o LaTeX decide a página
+    // floating figure: LaTeX decides the page
     if (lp) { e.classList.add('floatp'); e.dataset.fp = lp.a; }
   }
   const first = leaves.map(e => !isFloatLeaf(e) && leafPages(e)).find(Boolean);
   if (first) {
-    const t = el('div', 'pv-top', `Página ${first.a}`);
+    const t = el('div', 'pv-top', `Page ${first.a}`);
     t.contentEditable = 'false';
     page.prepend(t);
   }
-  // pelo texto do PDF (exato) ou, enquanto ele não chega, pelo SyncTeX
+  // from the PDF text (exact) or, until it arrives, from SyncTeX
   const byText = PG.keys && PG.keysSeq === PG.main + "#" + PG.seq && first ? textBreaks(leaves, first.a, bands) : null;
   if (byText != null) cur = byText;
   else for (const e of leaves) {
@@ -756,7 +756,7 @@ function placeBands() {
   if (cur != null) {
     const end = makeBand(cur, null);
     end.classList.add('last');
-    if (cur < L.pages) end.append(el('span', 'pb-rest', `Depois deste arquivo: páginas ${cur + 1}–${L.pages} (outros arquivos ou figuras).`));
+    if (cur < L.pages) end.append(el('span', 'pb-rest', `After this file: pages ${cur + 1}–${L.pages} (other files or figures).`));
     page.append(end);
     bands.push(end);
   }
@@ -765,8 +765,8 @@ function placeBands() {
   if (act && off != null && document.activeElement && act.contains(document.activeElement)) setFlat(act, off);
 }
 
-// ----------------------------------------------- marcas no editor
-// (sem as medidas da página: só a linha "Página N")
+// ----------------------------------------------- markers in the editor
+// (without the page measurements: just the "Page N" line)
 function placeMarkers() {
   document.querySelectorAll('#page .pagemark').forEach(e => e.remove());
   const L = PG.layout;
@@ -785,7 +785,7 @@ function placeMarkers() {
     const m = el('div', 'pagemark' + (L.stale ? ' stale' : ''));
     m.contentEditable = 'false';
     m.dataset.p = p;
-    m.append(el('span', 'pm-n', `Página ${p}`));
+    m.append(el('span', 'pm-n', `Page ${p}`));
     if (p > 1) {
       const f = fillOf(p - 1);
       if (f != null) {
@@ -793,7 +793,7 @@ function placeMarkers() {
         const fillEl = el('i');
         fillEl.style.width = Math.round(f * 100) + '%';
         bar.append(fillEl);
-        m.append(el('span', 'pm-prev', `pág. ${p - 1}: ${Math.round(f * 100)}% ocupada`), bar);
+        m.append(el('span', 'pm-prev', `p. ${p - 1}: ${Math.round(f * 100)}% full`), bar);
       }
     }
     m.onclick = () => { if (!PG.show) togglePages(true); pageScrollTo(p, 0); };
@@ -802,7 +802,7 @@ function placeMarkers() {
   }
 }
 
-// erros da compilação apontados no bloco
+// build errors pointed out on the block
 function markErrors() {
   document.querySelectorAll('#page .builderr').forEach(e => { e.classList.remove('builderr'); e.removeAttribute('data-err'); });
   const st = PG.status;
@@ -822,12 +822,12 @@ function markErrors() {
 function showBuildInfo() {
   const st = PG.status || {};
   const box = el('div', 'buildinfo');
-  if (st.main) box.append(el('div', '', `Arquivo principal compilado: ${st.main}`));
-  if (st.tectonic === false) box.append(el('div', 'warn', 'O tectonic não está instalado.'));
+  if (st.main) box.append(el('div', '', `Main file built: ${st.main}`));
+  if (st.tectonic === false) box.append(el('div', 'warn', 'tectonic is not installed.'));
   if (st.failed) {
     for (const er of st.errors || []) {
       const d = el('div', 'err-line');
-      d.append(el('b', '', er.rel ? `${er.rel}:${er.line}` : 'erro'), document.createTextNode(' ' + er.msg));
+      d.append(el('b', '', er.rel ? `${er.rel}:${er.line}` : 'error'), document.createTextNode(' ' + er.msg));
       if (er.rel) {
         d.classList.add('link');
         d.onclick = async () => { $('#modal').hidden = true; if (er.rel !== S.path) await openFile(er.rel); markErrors(); const t = document.querySelector('#page .builderr'); if (t) t.scrollIntoView({ block: 'center' }); };
@@ -839,27 +839,27 @@ function showBuildInfo() {
   box.append(sel);
   api('mains', { path: S.path }).then(r => {
     if (!r.mains || r.mains.length < 2) return;
-    sel.append(el('span', '', 'Compilar com: '));
+    sel.append(el('span', '', 'Compile with: '));
     const s = el('select');
     for (const m of r.mains) { const o = el('option', '', m); o.value = m; if (m === r.main) o.selected = true; s.append(o); }
     s.onchange = async () => { await api('setmain', { path: S.path, main: s.value }); PG.seq = 0; PG.pdfSeq = 0; scheduleBuild(10); };
     sel.append(s);
   }).catch(() => {});
   if (st.log) { const pre = el('pre', 'log', st.log); box.append(pre); }
-  modal({ title: 'Compilação', readOnlyHtml: box });
+  modal({ title: 'Compile', readOnlyHtml: box });
 }
 
 function togglePages(on) {
   PG.show = on == null ? !PG.show : on;
   $('#pages').hidden = !PG.show;
   $('#b-pages').classList.toggle('on', PG.show);
-  try { localStorage.setItem('tex-editor:pages', PG.show ? '1' : '0'); } catch (_) { /* sem storage */ }
+  try { localStorage.setItem('tex-editor:pages', PG.show ? '1' : '0'); } catch (_) { /* no storage */ }
   if (PG.show) { if (PG.pdf) buildPageShells(); else loadPdf(); }
 }
 
-// ------------------------------------------------------------ ganchos
-// Compila só quando você manda (botão ▶ ou F5). O botão fica cinza quando o
-// PDF já corresponde ao texto, e aceso quando há mudança para compilar.
+// ------------------------------------------------------------ hooks
+// Builds only when you ask (▶ button or F5). The button is gray when the
+// PDF already matches the text, and lit when there are changes to build.
 PG.need = false;
 function refreshPlay() {
   const b = $('#b-build');
@@ -867,8 +867,8 @@ function refreshPlay() {
   const running = !!(PG.status && PG.status.running);
   b.disabled = running || !PG.need;
   b.classList.toggle('need', PG.need && !running);
-  b.textContent = running ? 'Compilando…' : '▶ Compilar';
-  b.title = running ? 'Compilando…' : PG.need ? 'Há mudanças: compilar agora (F5)' : 'O PDF já está atualizado';
+  b.textContent = running ? 'Compiling…' : '▶ Compile';
+  b.title = running ? 'Compiling…' : PG.need ? 'There are changes: compile now (F5)' : 'The PDF is up to date';
 }
 function compileNow() {
   if (!S.path || (PG.status && PG.status.running)) return;
@@ -880,9 +880,9 @@ hooks.open.push(() => {
   PG.layout = null; PG.seq = 0; PG.pdfSeq = 0; PG.rects = null; PG.focusIds = null; PG.lastFocusUnit = null;
   PG.keys = null; PG.keysSeq = null; PG.moved = [];
   $('#pages-list').textContent = '';
-  $('#pages-title').textContent = 'Páginas';
+  $('#pages-title').textContent = 'Pages';
   PG.keyPath = null;
-  // usa a última compilação, se houver; senão o botão fica aceso
+  // use the last build, if any; otherwise the button stays lit
   setTimeout(async () => {
     try {
       const st = await api('buildstatus', { path: S.path });
@@ -916,11 +916,11 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#b-build').onclick = compileNow;
   document.addEventListener('keydown', e => { if (e.key === 'F5') { e.preventDefault(); compileNow(); } });
   let saved = '1';
-  try { saved = localStorage.getItem('tex-editor:pages') ?? '1'; } catch (_) { /* sem storage */ }
+  try { saved = localStorage.getItem('tex-editor:pages') ?? '1'; } catch (_) { /* no storage */ }
   togglePages(saved === '1');
   let rt, gt, lastW = 0;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (PG.pdf && PG.show) buildPageShells(); }, 250); });
-  // a página acompanha a largura disponível (janela, painéis abertos)
+  // the page follows the available width (window, open panels)
   new ResizeObserver(() => {
     const w = $('#doc').clientWidth;
     if (Math.abs(w - lastW) < 2) return;

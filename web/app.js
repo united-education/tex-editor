@@ -1,5 +1,5 @@
 'use strict';
-// TeX Editor: o navegador só desenha e lê o modelo; quem gera o .tex é o Rust.
+// TeX Editor: the browser only renders and reads the model; Rust generates the .tex.
 
 const $ = (s, r = document) => r.querySelector(s);
 const TOKEN = $('meta[name=token]').content;
@@ -82,7 +82,7 @@ const UNITS = {
   centi: 'c', nano: 'n', ohm: 'Ω', tonne: 't', day: 'd',
 };
 function unitText(u) {
-  // \, \; \: \! são espaços finos: no PDF não aparecem como texto
+  // \, \; \: \! are thin spaces: they don't show up as text in the PDF
   return u.replace(/\\[,;:! ]/g, ' ').replace(/\\([a-zA-Z]+)/g, (m, n) => UNITS[n] ?? n).replace(/[{}~]/g, '').replace(/[ \t\n]+/g, '');
 }
 function siText(src) {
@@ -96,7 +96,7 @@ function siText(src) {
   return (a[0] || '') + (u === '%' || u === '°' ? ' ' : ' ') + u;
 }
 
-// ------------------------------------------------------------- desenho
+// ------------------------------------------------------------- rendering
 function renderInl(nodes, parent) {
   for (const n of nodes || []) parent.append(renderNode(n));
 }
@@ -125,7 +125,7 @@ function renderNode(n) {
   }
   return document.createTextNode('');
 }
-// número da figura ("1.1") pelo \label da macro e o .aux da última compilação
+// figure number ("1.1") from the macro's \label and the .aux of the last build
 function figKey(n, M) {
   if (!M.label) return '';
   const vals = n.args.map(a => a.raw != null ? a.raw : '');
@@ -140,12 +140,12 @@ function figNumber(key) {
 function renderMacro(n) {
   const e = el('span', 'macro');
   e.contentEditable = 'false';
-  // cada argumento de texto guarda o índice do seu campo (data-ai), que não muda
-  // mesmo que outro argumento entre antes (ex.: a largura opcional de uma imagem)
+  // each text argument keeps its field index (data-ai), which doesn't change
+  // even if another argument comes before it (e.g. an image's optional width)
   e.dataset.meta = JSON.stringify({ name: n.name, args: n.args.map((a, k) => (a.c ? { text: true, ai: k } : { opt: a.opt, raw: a.raw })) });
   const label = el('span', 'mname', n.name.slice(1));
   e.append(label);
-  // comando do preâmbulo que abre parágrafo próprio (\estrategia, \dica...): desenhado como no PDF
+  // preamble command that opens its own paragraph (\estrategia, \dica...): drawn as in the PDF
   const look = (S.styles || {})[n.name];
   if (look && look.block) {
     e.classList.add('mblock');
@@ -169,9 +169,9 @@ function renderMacro(n) {
     const img = el('img', 'mimg');
     img.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(fileArg.raw.trim())}`;
     img.onerror = () => {
-      // sem arquivo: o PDF mostra o marcador com a descrição, então ela volta a aparecer
+      // no file: the PDF shows the placeholder with the description, so it reappears
       e.querySelectorAll('.marg.mhide').forEach(x => x.classList.remove('mhide'));
-      img.replaceWith(el('div', 'mimg missing', '[imagem ' + fileArg.raw.trim() + ']'));
+      img.replaceWith(el('div', 'mimg missing', '[image ' + fileArg.raw.trim() + ']'));
     };
     img.draggable = false;
     if (M) {
@@ -192,10 +192,10 @@ function renderMacro(n) {
       s.contentEditable = 'true';
       s.dataset.ai = k;
       if (M && M.hidden && M.hidden.includes(mi) && e.querySelector('img.mimg')) {
-        // só sai no PDF quando a imagem falta: não aparece
+        // only printed in the PDF when the image is missing: hidden
         s.classList.add('mhide');
       }
-      // como o argumento sai no PDF: {\small #3}, \caption{#3}
+      // how the argument is printed in the PDF: {\small #3}, \caption{#3}
       const sty = M && M.argsty && M.argsty[mi];
       if (sty) {
         if (sty.size) s.style.fontSize = DECL_SIZE[sty.size] + 'em';
@@ -206,7 +206,7 @@ function renderMacro(n) {
           const pre = el('span', 'noread capname', `Figura ${figNumber(key)}: `);
           pre.dataset.key = key;
           pre.contentEditable = 'false';
-          // como o caption: centralizada se cabe numa linha, senão justificada
+          // like \caption: centered if it fits on one line, otherwise justified
           const cw = el('span', 'capwrap');
           cw.append(pre, s);
           renderInl(a.c, s);
@@ -218,7 +218,7 @@ function renderMacro(n) {
       e.append(s);
     } else {
       const r = el('span', 'mraw', a.opt ? `[${a.raw}]` : a.raw);
-      r.title = 'Clique para editar o código';
+      r.title = 'Click to edit the code';
       e.append(r);
     }
   });
@@ -256,7 +256,7 @@ function paintAtom(s) {
     }
     case 'env': s.textContent = src.split('\n')[0].slice(0, 60) + (src.length > 60 ? '…' : ''); break;
     case 'cmd': {
-      // \resolucao (sem argumento, abre parágrafo com etiqueta): como no PDF
+      // \resolucao (no argument, opens a labeled paragraph): as in the PDF
       const nm = (src.match(/^\\[a-zA-Z]+/) || [''])[0];
       const look = (S.styles || {})[nm];
       if (look && look.block) {
@@ -296,13 +296,13 @@ function textBlock(b) {
   if (b.locked) {
     e.classList.add('locked');
     e.textContent = b.src;
-    e.title = 'Este trecho não pôde ser interpretado com segurança. Clique para editar o código.';
+    e.title = 'This passage could not be parsed safely. Click to edit the code.';
     return e;
   }
   if (b.kind === 'heading' && b.env.endsWith('*')) e.classList.add('star');
   if (b.kind === 'heading') {
     e.dataset.h = b.env.replace(/\*$/, '');
-    // \titleformat do preâmbulo: tamanho e cor do título como no PDF
+    // preamble \titleformat: heading size and color as in the PDF
     const tf = (S.styles || {})['#' + b.env.replace(/\*$/, '')];
     if (tf) {
       e.classList.add('tf');
@@ -311,7 +311,7 @@ function textBlock(b) {
       if (tf.bold === false) e.style.fontWeight = '400';
     }
   }
-  // \noindent no começo: sem recuo, como no PDF
+  // leading \noindent: no indent, as in the PDF
   const first = (b.inl || []).find(n => n.t !== 'text' || n.v.trim());
   if (first && first.t === 'atom' && /^\\noindent\b/.test(first.src)) e.classList.add('noind');
   e.contentEditable = 'true';
@@ -320,7 +320,7 @@ function textBlock(b) {
   return e;
 }
 
-// corpo 11 do LaTeX: \small = 10 pt, \footnotesize = 9 pt...
+// LaTeX 11pt body: \small = 10 pt, \footnotesize = 9 pt...
 const DECL_SIZE = { tiny: 0.548, scriptsize: 0.73, footnotesize: 0.822, small: 0.913, normalsize: 1, large: 1.096, Large: 1.315, LARGE: 1.578 };
 const DECL_ALIGN = { raggedright: 'left', centering: 'center', raggedleft: 'right' };
 
@@ -328,7 +328,7 @@ function envBox(b) {
   if (LISTS.includes(b.env)) {
     const l = el('div', 'list ' + b.env);
     l.dataset.env = b.env; l.dataset.opt = b.opt || ''; l.dataset.count = 0; l.dataset.begin = b.id;
-    // espaçamento da lista (pt), como o enumitem/LaTeX: corpo 11 -> topsep 9, itemsep+parsep 9
+    // list spacing (pt), as in enumitem/LaTeX: 11pt body -> topsep 9, itemsep+parsep 9
     const o = b.opt || '';
     let top = 9, gap = 9;
     if (/\bnosep\b/.test(o)) { top = 0; gap = 0; } else if (/\bnoitemsep\b/.test(o)) gap = 0;
@@ -355,7 +355,7 @@ function envBox(b) {
   if (st.coltitle) w.style.setProperty('--tcol', st.coltitle);
   if (st.bar) w.classList.add('bar');
   if (st.tcb) {
-    // medidas do tcolorbox (pt), para o modo página desenhar a caixa igual ao PDF
+    // tcolorbox measurements (pt), so page mode draws the box as in the PDF
     w.classList.add('tcb');
     const rule = st.boxrule ?? 1.42;
     const vars = {
@@ -371,7 +371,7 @@ function envBox(b) {
   if (st.small) w.classList.add('small');
   const known = Object.keys(st).length > 0;
   if (!known && (DECL_SIZE[b.env] || DECL_ALIGN[b.env])) {
-    // \begin{small}, \begin{centering}...: só muda a letra ou o alinhamento do que está dentro
+    // \begin{small}, \begin{centering}...: only changes the font size or alignment of its contents
     w.classList.add('plain', 'decl');
     w.dataset.decl = b.env;
   }
@@ -386,7 +386,7 @@ function envBox(b) {
   h.append(el('span', '', title + (b.opt ? ' — ' + b.opt : '')));
   h.append(el('span', 'envname', b.env));
   h.dataset.id = b.id;
-  h.title = 'Clique para editar o cabeçalho do ambiente';
+  h.title = 'Click to edit the environment header';
   const body = el('div', 'env-b');
   if (w.dataset.decl) {
     if (DECL_SIZE[b.env]) body.style.fontSize = DECL_SIZE[b.env] + 'em';
@@ -399,7 +399,7 @@ function envBox(b) {
 function rawBlock(b) {
   const w = el('div', 'raw ' + b.kind);
   w.dataset.id = b.id;
-  w.title = 'Clique para editar o código';
+  w.title = 'Click to edit the code';
   if (b.kind === 'math') {
     const m = el('div');
     const src = b.src.trim();
@@ -427,7 +427,7 @@ function rawBlock(b) {
       t.append(tr);
     }
     w.append(t);
-    w.append(el('span', 'tag', b.env || 'tabela'));
+    w.append(el('span', 'tag', b.env || 'table'));
     return w;
   }
   w.append(el('pre', '', b.src.replace(/\n+$/, '')));
@@ -449,7 +449,7 @@ function renderDoc(focus) {
       case 'para': case 'heading': case 'item': {
         if (b.kind === 'para' && isGlue(b) && spaceOf(b.src)) { cur.append(spacerBlock(b)); break; }
         if (b.kind === 'para' && isGlue(b)) {
-          // só \par, \noindent, \hfill...: invisível (aparece no modo ¶)
+          // only \par, \noindent, \hfill...: invisible (shown in ¶ mode)
           const g = el('div', 'glue', b.src.trim());
           g.dataset.id = b.id;
           cur.append(g);
@@ -476,11 +476,11 @@ function renderDoc(focus) {
         c.dataset.id = b.id;
         if (/^\\(newpage|clearpage|cleardoublepage|pagebreak)\b/.test(b.src.trim())) {
           c.classList.add('pbreak');
-          c.append(el('span', 'pb-label', 'Quebra de página'));
+          c.append(el('span', 'pb-label', 'Page break'));
         }
         c.append(el('span', '', b.src.trim().split('\n')[0]));
         if (b.target) {
-          const o = el('button', 'tb wide open', 'Abrir ' + b.target.split('/').pop());
+          const o = el('button', 'tb wide open', 'Open ' + b.target.split('/').pop());
           o.onclick = ev => { ev.stopPropagation(); openFile(b.target); };
           c.append(o);
         }
@@ -489,7 +489,7 @@ function renderDoc(focus) {
       }
     }
   }
-  if (!S.blocks.length) page.append(el('div', 'empty-doc', 'Arquivo vazio.'));
+  if (!S.blocks.length) page.append(el('div', 'empty-doc', 'Empty file.'));
   groupRows(page);
   doc.scrollTop = top;
   hooks.render.forEach(f => f());
@@ -497,7 +497,7 @@ function renderDoc(focus) {
   renderSource();
 }
 
-// minipages seguidas (com \hfill, \par\noindent entre elas) viram uma linha de colunas
+// consecutive minipages (with \hfill, \par\noindent between them) become a row of columns
 function groupRows(root) {
   const isMini = e => e && e.classList && e.classList.contains('env') && e.dataset.env === 'minipage';
   const containers = [root, ...root.querySelectorAll('.env-b, .list')];
@@ -513,11 +513,11 @@ function groupRows(root) {
         break;
       }
       const row = el('div', 'row');
-      // \par\noindent\hfill antes: a linha (de uma coluna) fica à direita
+      // \par\noindent\hfill before: the (single-column) row is right-aligned
       const pv = kids[i].previousElementSibling;
       if (pv && pv.classList.contains('glue') && pv.textContent.includes('\\hfill')) row.dataset.align = 'right';
       kids[i].before(row);
-      // cola antes e depois da linha fica de fora (invisível); as colunas entram
+      // glue before and after the row stays outside (invisible); the columns go in
       for (const m of run) {
         const w = (m.dataset.width && parseFloat(m.dataset.width)) || 1;
         m.style.flex = `0 0 ${(w * 100).toFixed(1)}%`;
@@ -529,7 +529,7 @@ function groupRows(root) {
   }
 }
 
-// Espaço vertical (\vspace, \medskip...): desenhado com a altura que terá no PDF.
+// Vertical space (\vspace, \medskip...): drawn with the height it will have in the PDF.
 const SKIP_PT = { smallskip: 3, medskip: 6, bigskip: 12 };
 function geom() { return (typeof PG !== 'undefined' && PG.layout && PG.layout.geom) || { fs: 10.95, bs: 13.6 }; }
 function spaceOf(src) {
@@ -539,7 +539,7 @@ function spaceOf(src) {
   m = t.match(/^\\vspace\*?\{\s*(-?[\d.]*)\s*(\\baselineskip|cm|mm|pt|bp|em|ex|in)\s*\}$/);
   if (!m) return null;
   const v = m[1] === '' ? 1 : m[1] === '-' ? -1 : parseFloat(m[1]);
-  // \vspace{0pt} (topo das colunas) não é espaço: fica invisível
+  // \vspace{0pt} (top of the columns) is not a space: stays invisible
   if (isNaN(v) || v === 0) return null;
   if (m[2] === '\\baselineskip') return { lines: v };
   const g = geom();
@@ -548,7 +548,7 @@ function spaceOf(src) {
 }
 function linesLabel(l) {
   const r = Math.round(l * 100) / 100;
-  return (r + '').replace('.', ',') + (Math.abs(r) === 1 ? ' linha' : ' linhas');
+  return r + (Math.abs(r) === 1 ? ' line' : ' lines');
 }
 function spacerBlock(b) {
   const sp = spaceOf(b.src);
@@ -558,8 +558,8 @@ function spacerBlock(b) {
   e.contentEditable = 'false';
   e.style.height = `calc(${Math.max(0, sp.lines).toFixed(3)} * var(--bs))`;
   if (sp.lines < 0) e.classList.add('neg');
-  e.title = 'Espaço vertical (' + b.src.trim() + '). Arraste a borda de baixo para mudar; clique para selecionar.';
-  e.append(el('span', 'vsp-l', (sp.lines < 0 ? 'aperta ' : '↕ ') + linesLabel(Math.abs(sp.lines))), el('div', 'vsp-h'));
+  e.title = 'Vertical space (' + b.src.trim() + '). Drag the bottom edge to resize; click to select.';
+  e.append(el('span', 'vsp-l', (sp.lines < 0 ? 'shrink ' : '↕ ') + linesLabel(Math.abs(sp.lines))), el('div', 'vsp-h'));
   return e;
 }
 
@@ -569,11 +569,11 @@ function isGlue(b) {
 
 const hooks = { render: [], state: [], open: [], op: [] };
 
-// Letra proporcional à página: a mancha do livro tem ~41 "em" de largura
-// (16 cm em corpo 11), então as linhas quebram parecido com o PDF.
+// Font size proportional to the page: the book's text block is ~41 "em" wide
+// (16 cm at 11pt), so lines break much like in the PDF.
 function fitFont() {
   const page = $('#page');
-  if (!page || document.body.classList.contains('pageview')) return; // modo página: medidas do PDF
+  if (!page || document.body.classList.contains('pageview')) return; // page mode: PDF measurements
   const cs = getComputedStyle(page);
   const w = page.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const px = Math.max(12, Math.min(19, w / 41));
@@ -594,11 +594,11 @@ function replaceBlock(id) {
   if (had && off != null) setFlat(e, off);
 }
 
-// -------------------------------------------- cursor (offset "plano")
+// -------------------------------------------- caret ("flat" offset)
 function acceptText(n, blk) {
   const host = n.parentElement && n.parentElement.closest('[contenteditable]');
   if (!host || host.getAttribute('contenteditable') !== 'true' || !blk.contains(host)) return false;
-  // figura flutuante desenhada (só na tela) dentro deste parágrafo: não é dele
+  // float figure drawn (on screen only) inside this paragraph: not part of it
   const slot = n.parentElement.closest('.fslot');
   return !(slot && blk.contains(slot));
 }
@@ -656,7 +656,7 @@ function curBlock() {
   return e && e.closest ? e.closest('#page .blk') : null;
 }
 
-// --------------------------------------------------- leitura do DOM
+// --------------------------------------------------- reading the DOM
 function readInl(node, out = []) {
   const push = n => {
     const last = out[out.length - 1];
@@ -666,7 +666,7 @@ function readInl(node, out = []) {
     if (c.nodeType === 3) { if (c.data) push({ t: 'text', v: c.data }); continue; }
     if (c.nodeType !== 1) continue;
     if (c.classList.contains('caretmark')) { out.push({ t: 'caret' }); continue; }
-    if (c.classList.contains('pgx') || c.classList.contains('noread')) continue; // desenho do editor, não é texto
+    if (c.classList.contains('pgx') || c.classList.contains('noread')) continue; // editor decoration, not text
     if (c.classList.contains('parmark')) { out.push({ t: 'par' }); continue; }
     if (c.classList.contains('atom')) { out.push({ t: 'atom', src: c.dataset.src }); continue; }
     if (c.classList.contains('macro')) {
@@ -715,7 +715,7 @@ function readBlock(blk, withCaret) {
   return inl;
 }
 
-// ------------------------------------------------------------ envio
+// ------------------------------------------------------------ sending
 function applyState(r) {
   if (r.blocks) S.blocks = r.blocks;
   setDirty(r.dirty);
@@ -728,7 +728,7 @@ function setDirty(d) {
   if (d) S.dirtyFiles.add(S.path); else S.dirtyFiles.delete(S.path);
   const f = $(`#tree .f[data-path="${CSS.escape(S.path || '')}"]`);
   if (f) f.classList.toggle('dirty', !!d);
-  $('#status').textContent = d ? 'Não salvo' : 'Salvo';
+  $('#status').textContent = d ? 'Unsaved' : 'Saved';
 }
 
 function markDirty(blk) {
@@ -754,7 +754,7 @@ function withBusy(fn) {
   });
 }
 
-// Grava o bloco sujo. structural => redesenha e posiciona o cursor.
+// Commits the dirty block. structural => re-renders and places the caret.
 function commitDirty(structural) {
   clearTimeout(S.timer);
   const id = S.dirtyId;
@@ -814,7 +814,7 @@ function op(name, body, then) {
   });
 }
 
-// Enter numa linha vazia: \vspace{N\baselineskip} no lugar dela
+// Enter on an empty line: \vspace{N\baselineskip} in its place
 function phantomToSpace(ph) {
   const id = +ph.dataset.anchor, where = ph.dataset.where;
   const anchor = $(`#page [data-id="${id}"]`);
@@ -843,7 +843,7 @@ function setSpacer(sp, lines, then) {
   return op('replace', { s: b.start, e: b.end, text: `\\vspace{${v === 1 ? '' : v}\\baselineskip}` }, then);
 }
 
-// ------------------------------------------------------- teclado etc.
+// ------------------------------------------------------- keyboard etc.
 function hoistedRange(blk) {
   const sel = getSelection();
   let r = sel.getRangeAt(0).cloneRange();
@@ -866,7 +866,7 @@ function hoistedRange(blk) {
   return r;
 }
 
-// Coloca o cursor logo depois da (primeira) quebra de parágrafo do modelo.
+// Places the caret right after the (first) paragraph break in the model.
 function insertCaretAfterPar(nodes) {
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
@@ -926,7 +926,7 @@ function onKeyDown(e) {
   const blk = e.target.closest && e.target.closest('#page .blk');
   if (!blk) return;
   if (mod && e.key.toLowerCase() === 'a') {
-    // 1º Ctrl+A: o parágrafo; 2º: o documento inteiro (para copiar)
+    // 1st Ctrl+A: the paragraph; 2nd: the whole document (for copying)
     e.preventDefault();
     const sel = getSelection();
     const host = e.target.closest('[contenteditable="true"]') || blk;
@@ -935,10 +935,10 @@ function onKeyDown(e) {
     else { const r = document.createRange(); r.selectNodeContents(host); sel.removeAllRanges(); sel.addRange(r); }
     return;
   }
-  // seleção que passa por vários blocos: só copiar (digitar ou apagar estragaria o texto)
+  // selection across several blocks: copy only (typing or deleting would corrupt the text)
   if (spansBlocks() && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete' || e.key === 'Enter') && !mod) {
     e.preventDefault();
-    toast('A seleção pega vários blocos: dá para copiar (Ctrl+C). Para apagar blocos, use Excluir na barra.');
+    toast('The selection spans several blocks: you can copy it (Ctrl+C). To remove blocks, use Delete on the bar.');
     return;
   }
   if (S.busy) { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key) && e.key.length !== 1) e.preventDefault(); return; }
@@ -950,7 +950,7 @@ function onKeyDown(e) {
   if (e.key === 'Enter') {
     e.preventDefault();
     if (blk.dataset.phantom) {
-      // linha vazia não existe no LaTeX: Enter nela vira espaço vertical de verdade
+      // empty lines don't exist in LaTeX: Enter on one becomes real vertical space
       if (!blk.textContent.trim()) phantomToSpace(blk);
       return;
     }
@@ -1023,7 +1023,7 @@ function spansBlocks() {
 
 function flushThen(fn) {
   commitDirty(false);
-  // fn pode enfileirar outra operação: não espera por ela (senão a fila trava)
+  // fn may enqueue another operation: don't wait for it (or the queue deadlocks)
   enqueue(async () => { fn(); });
 }
 
@@ -1061,7 +1061,7 @@ function onPaste(e) {
   const blk = e.target.closest && e.target.closest('#page .blk');
   if (!blk) return;
   e.preventDefault();
-  if (spansBlocks()) { toast('A seleção pega vários blocos: cole dentro de um parágrafo.'); return; }
+  if (spansBlocks()) { toast('The selection spans several blocks: paste inside a single paragraph.'); return; }
   const text = (e.clipboardData.getData('text/plain') || '').replace(/\r\n/g, '\n');
   const parts = text.split(/\n\s*\n/).map(p => p.replace(/\s*\n\s*/g, ' '));
   if (parts.length === 1 || blk.dataset.phantom || blk.closest('.macro') || blk.classList.contains('heading')) {
@@ -1097,14 +1097,14 @@ function format(cmd) {
   structuralEdit(blk);
 }
 
-// --------------------------------------------------------- atomos/modal
+// --------------------------------------------------------- atoms/modal
 function modal({ title, src, preview, del, onOk, onDel, readOnlyHtml, form, okText }) {
   const m = $('#modal'), ta = $('#m-src'), pv = $('#m-prev');
   $('#m-title').textContent = title;
   $('#m-del').hidden = !del;
   ta.hidden = !!(readOnlyHtml || form);
   $('#m-ok').hidden = !!readOnlyHtml;
-  $('#m-ok').textContent = okText || 'Aplicar';
+  $('#m-ok').textContent = okText || 'Apply';
   pv.innerHTML = '';
   if (readOnlyHtml || form) { pv.append(readOnlyHtml || form); pv.style.maxHeight = '64vh'; } else pv.style.maxHeight = '';
   if (form) preview = null;
@@ -1144,9 +1144,9 @@ function editAtom(a) {
   const blk = a.closest('.blk');
   if (!blk) return;
   const kind = a.dataset.kind;
-  const names = { math: 'Fórmula', dmath: 'Fórmula em destaque', ce: 'Fórmula química (\\ce)', si: 'Grandeza (siunitx)', ref: 'Referência', cmd: 'Comando LaTeX', env: 'Ambiente', layout: 'Comando de layout', comment: 'Comentário', img: 'Imagem', br: 'Quebra de linha', sym: 'Símbolo' };
+  const names = { math: 'Formula', dmath: 'Display formula', ce: 'Chemical formula (\\ce)', si: 'Quantity (siunitx)', ref: 'Reference', cmd: 'LaTeX command', env: 'Environment', layout: 'Layout command', comment: 'Comment', img: 'Image', br: 'Line break', sym: 'Symbol' };
   modal({
-    title: names[kind] || 'Código',
+    title: names[kind] || 'Code',
     src: a.dataset.src,
     preview: previewFor(kind),
     del: true,
@@ -1165,7 +1165,7 @@ function editMacroRaw(mraw) {
   const a = meta.args[idx];
   if (!a) return;
   modal({
-    title: 'Argumento de ' + meta.name,
+    title: 'Argument of ' + meta.name,
     src: a.raw,
     onOk: v => { a.raw = v.replace(/\n/g, ' '); mac.dataset.meta = JSON.stringify(meta); mraw.textContent = a.opt ? `[${a.raw}]` : a.raw; structuralEdit(blk); },
   });
@@ -1177,7 +1177,7 @@ function editRaw(id) {
   if (!b) return;
   const kind = b.kind === 'math' ? 'dmath' : null;
   modal({
-    title: b.env ? `Código: ${b.env}` : 'Código LaTeX',
+    title: b.env ? `Code: ${b.env}` : 'LaTeX code',
     src: b.src.replace(/\n$/, ''),
     preview: kind ? (v, d) => { const t = v.trim(); katexInto(d, t.startsWith('\\[') || t.startsWith('$$') ? stripMath(t) : t, true); } : null,
     del: true,
@@ -1199,12 +1199,12 @@ function insertAtom(src, kind) {
 }
 function insertMath() {
   const blk = curBlock();
-  if (!blk || blk.dataset.phantom || blk.classList.contains('locked')) { toast('Coloque o cursor num parágrafo primeiro.'); return; }
+  if (!blk || blk.dataset.phantom || blk.classList.contains('locked')) { toast('Place the cursor in a paragraph first.'); return; }
   const sel = getSelection();
   savedRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
   const selected = savedRange ? savedRange.toString() : '';
   modal({
-    title: 'Inserir fórmula',
+    title: 'Insert formula',
     src: '$' + (selected || 'x^2') + '$',
     preview: previewFor('math'),
     onOk: v => {
@@ -1224,7 +1224,7 @@ function onClick(e) {
   if (atom && !atom.closest('.raw')) { e.preventDefault(); editAtom(atom); return; }
   const mraw = t.closest('#page .mraw');
   if (mraw) { e.preventDefault(); editMacroRaw(mraw); return; }
-  // caixas, tabelas, comandos e espaços: um clique seleciona, dois editam o código
+  // boxes, tables, commands and spaces: one click selects, a double click edits the code
   const h = t.closest('#page .env-h, #page .raw, #page .cmd, #page .vsp');
   if (h && !t.closest('button')) { if (e.detail >= 2) editRaw(+h.dataset.id); return; }
   const raw = t.closest('#page .comment, #page .blk.locked');
@@ -1250,7 +1250,7 @@ function syncStyleSelect() {
   s.value = b.kind === 'heading' ? b.env : 'para';
 }
 
-// ------------------------------------------------------------- fonte
+// ------------------------------------------------------------- source
 function renderSource() {
   if (!S.showSource || S.srcEditing) return;
   const v = $('#src-view');
@@ -1267,7 +1267,7 @@ function renderSource() {
   }
 }
 
-// ------------------------------------------------------------ arquivos
+// ------------------------------------------------------------ files
 function renderTree() {
   const q = $('#filter').value.trim().toLowerCase();
   const tree = $('#tree');
@@ -1297,7 +1297,7 @@ async function openFile(path, reload) {
     const r = await api(reload ? 'reload' : 'open', { path });
     if (seq !== openSeq) return;
     showDoc(r);
-    if (r.locked) toast(`${r.locked} trecho(s) não puderam ser interpretados e ficaram só como código (em vermelho claro).`);
+    if (r.locked) toast(`${r.locked} passage(s) could not be parsed and were kept as code only (in light red).`);
   } catch (e) { toast(e.message, true); }
 }
 
@@ -1306,15 +1306,15 @@ async function save(force) {
   await commitDirty(false);
   await chain;
   try {
-    // grava todos os arquivos alterados (uma mudança de layout pode mexer no preâmbulo também)
+    // saves every changed file (a layout change may touch the preamble too)
     const r = await api('saveall', { path: S.path, force: !!force });
     applyState(r);
     for (const f of r.saved) S.dirtyFiles.delete(f);
     renderTree();
     if (r.errors.length) toast(r.errors.join(' · '), true);
     else if (r.conflicts.length) {
-      if (confirm(`Estes arquivos foram alterados fora do editor: ${r.conflicts.join(', ')}.\n\nSobrescrever mesmo assim? (A versão do disco vai para o backup.)`)) save(true);
-    } else toast(r.saved.length ? 'Salvo: ' + r.saved.join(', ') : 'Nada para salvar.');
+      if (confirm(`These files were changed outside the editor: ${r.conflicts.join(', ')}.\n\nOverwrite anyway? (The version on disk goes to the backup.)`)) save(true);
+    } else toast(r.saved.length ? 'Saved: ' + r.saved.join(', ') : 'Nothing to save.');
     $('#banner').hidden = true;
   } catch (e) { toast(e.message, true); }
 }
@@ -1324,7 +1324,7 @@ async function refreshDirtyFiles() {
     const r = await api('files', {});
     S.dirtyFiles = new Set(r.dirty);
     renderTree();
-  } catch (_) { /* ignora */ }
+  } catch (_) { /* ignore */ }
 }
 
 function showDoc(r) {
@@ -1338,7 +1338,7 @@ function showDoc(r) {
   renderTree();
   renderDoc(null);
   $('#doc').scrollTop = 0;
-  try { localStorage.setItem('tex-editor:last', r.path); } catch (_) { /* sem storage */ }
+  try { localStorage.setItem('tex-editor:last', r.path); } catch (_) { /* no storage */ }
 }
 
 async function saveAs() {
@@ -1356,32 +1356,32 @@ async function saveAs() {
     l.append(r, t);
     return l;
   };
-  f.append(opt('copy', 'Cópia deste arquivo',
-    'Grava o arquivo como ele está agora, com as linhas \\input intactas: elas continuam apontando para os mesmos arquivos. O editor passa a trabalhar na cópia; o original fica como estava no disco.'));
-  f.append(opt('flat', 'Arquivo .tex completo',
-    'Troca cada \\input e \\include pelo conteúdo do arquivo, recursivamente, e grava tudo num único .tex. Os trechos que ainda não foram salvos entram como estão no editor. O arquivo atual continua aberto.'));
+  f.append(opt('copy', 'Copy of this file',
+    'Saves the file as it is now, with the \\input lines intact: they keep pointing to the same files. The editor switches to the copy; the original stays as it was on disk.'));
+  f.append(opt('flat', 'Complete .tex file',
+    'Replaces each \\input and \\include with the contents of the file, recursively, and saves everything into a single .tex. Unsaved passages go in as they are in the editor. The current file stays open.'));
   const info = el('div', 'sa-info');
   const paint = () => {
     info.textContent = '';
     const mode = f.querySelector('input[name=sa-mode]:checked').value;
     if (mode === 'flat') {
-      if (!inputs.length) info.append(el('div', 'warn', 'Este arquivo não tem \\input nem \\include: o resultado será igual a uma cópia.'));
-      else info.append(el('div', '', `Entram ${inputs.length} arquivo(s) diretamente: ` + inputs.map(b => (b.target || b.src.trim())).join(', ') + ' (e o que eles incluírem).'));
-      if (!isMain) info.append(el('div', 'warn', 'Este arquivo não tem \\documentclass. Para um .tex que compila sozinho, abra o arquivo principal (ex.: main.tex ou wrapper_capXX.tex) e use esta opção nele.'));
+      if (!inputs.length) info.append(el('div', 'warn', 'This file has no \\input or \\include: the result will be the same as a copy.'));
+      else info.append(el('div', '', `${inputs.length} file(s) included directly: ` + inputs.map(b => (b.target || b.src.trim())).join(', ') + ' (plus whatever they include).'));
+      if (!isMain) info.append(el('div', 'warn', 'This file has no \\documentclass. For a .tex that compiles on its own, open the main file (e.g. main.tex or wrapper_capXX.tex) and use this option there.'));
     } else if (inputs.length) {
-      info.append(el('div', '', 'Os \\input usam caminhos relativos. Se você salvar em outra pasta, o LaTeX pode não achar os arquivos incluídos.'));
+      info.append(el('div', '', 'The \\input lines use relative paths. If you save to another folder, LaTeX may not find the included files.'));
     }
-    info.append(el('div', 'muted', 'Imagens (\\includegraphics, \\imagem) não são copiadas: o arquivo novo funciona na mesma pasta do original.'));
+    info.append(el('div', 'muted', 'Images (\\includegraphics, \\imagem) are not copied: the new file works in the same folder as the original.'));
   };
   const name = el('input'); name.type = 'text'; name.spellcheck = false; name.className = 'sa-name';
   const setName = () => {
     const mode = f.querySelector('input[name=sa-mode]:checked').value;
-    name.value = mode === 'flat' ? `${stem}-completo.tex` : `${stem}-copia.tex`;
+    name.value = mode === 'flat' ? `${stem}-full.tex` : `${stem}-copy.tex`;
   };
   f.querySelectorAll('input[name=sa-mode]').forEach(r => r.onchange = () => { setName(); paint(); });
   const first = f.querySelector(`input[value=${isMain && inputs.length ? 'flat' : 'copy'}]`);
   first.checked = true;
-  const nl = el('label', 'sa-label', 'Caminho do arquivo, a partir da pasta aberta:');
+  const nl = el('label', 'sa-label', 'File path, relative to the open folder:');
   f.append(nl, name, info);
   setName(); paint();
   name.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#m-ok').click(); } };
@@ -1391,21 +1391,21 @@ async function saveAs() {
       if (r.files) S.files = r.files;
       if (mode === 'flat') {
         renderTree();
-        let msg = `Gerado ${r.written} com ${r.inlined.length} arquivo(s) incluído(s).`;
-        if (r.missing.length) { msg += ` Não encontrei: ${r.missing.join(', ')}.`; toast(msg, true); } else toast(msg);
+        let msg = `Generated ${r.written} with ${r.inlined.length} included file(s).`;
+        if (r.missing.length) { msg += ` Not found: ${r.missing.join(', ')}.`; toast(msg, true); } else toast(msg);
       } else {
         showDoc(r);
-        toast('Salvo como ' + r.path);
+        toast('Saved as ' + r.path);
       }
     } catch (e) {
-      if (e.status === 409 && confirm(e.message + '\n\nSubstituir?')) run(to, mode, true);
+      if (e.status === 409 && confirm(e.message + '\n\nReplace?')) run(to, mode, true);
       else if (e.status !== 409) toast(e.message, true);
     }
   };
   modal({
-    title: 'Salvar como',
+    title: 'Save as',
     form: f,
-    okText: 'Salvar',
+    okText: 'Save',
     onOk: () => run(name.value.trim(), f.querySelector('input[name=sa-mode]:checked').value, false),
   });
 }
@@ -1420,13 +1420,13 @@ async function showDiff() {
   await chain;
   const r = await api('diff', { path: S.path });
   const box = el('div', 'diff');
-  if (!r.diff.trim()) box.append(el('div', 'gap', 'Nenhuma alteração desde o último salvamento.'));
+  if (!r.diff.trim()) box.append(el('div', 'gap', 'No changes since the last save.'));
   for (const line of r.diff.split('\n')) {
     if (!line) continue;
     const c = line === '@@' ? 'gap' : line[5] === '+' ? 'add' : line[5] === '-' ? 'del' : '';
     box.append(el('div', c, line === '@@' ? '⋯' : line));
   }
-  modal({ title: 'Alterações (disco → editor)', readOnlyHtml: box });
+  modal({ title: 'Changes (disk → editor)', readOnlyHtml: box });
 }
 
 let polling = false;
@@ -1436,21 +1436,21 @@ async function poll() {
   try {
     const r = await api('check', { path: S.path });
     if (r.changed) {
-      if (!r.dirty && S.dirtyId == null) { await openFile(S.path, true); toast('O arquivo mudou no disco e foi recarregado.'); }
+      if (!r.dirty && S.dirtyId == null) { await openFile(S.path, true); toast('The file changed on disk and was reloaded.'); }
       else {
         const b = $('#banner');
         b.innerHTML = '';
-        b.append(el('span', '', 'Este arquivo foi alterado fora do editor.'));
-        const re = el('button', 'tb wide', 'Recarregar do disco (descarta o que não foi salvo)');
+        b.append(el('span', '', 'This file was changed outside the editor.'));
+        const re = el('button', 'tb wide', 'Reload from disk (discards unsaved changes)');
         re.onclick = () => openFile(S.path, true);
         b.append(re);
         b.hidden = false;
       }
     }
-  } catch (_) { /* servidor fora do ar */ } finally { polling = false; }
+  } catch (_) { /* server unreachable */ } finally { polling = false; }
 }
 
-// ------------------------------------------------------------- início
+// ------------------------------------------------------------- startup
 async function init() {
   document.execCommand('styleWithCSS', false, false);
   const page = $('#page');
@@ -1525,17 +1525,17 @@ async function init() {
   setInterval(poll, 4000);
   window.addEventListener('focus', poll);
 
-  // KaTeX vem da CDN; espera um pouco por ele antes do primeiro desenho
+  // KaTeX comes from the CDN; wait a bit for it before the first render
   for (let i = 0; i < 40 && !window.katex; i++) await new Promise(r => setTimeout(r, 50));
 
   const r = await api('init');
   S.files = r.files;
   let last = null;
-  try { last = localStorage.getItem('tex-editor:last'); } catch (_) { /* sem storage */ }
+  try { last = localStorage.getItem('tex-editor:last'); } catch (_) { /* no storage */ }
   const first = r.initial || (last && S.files.includes(last) ? last : null) || S.files[0];
   renderTree();
   if (first) openFile(first);
-  else $('#page').append(el('div', 'empty-doc', 'Nenhum arquivo .tex nesta pasta.'));
+  else $('#page').append(el('div', 'empty-doc', 'No .tex files in this folder.'));
 }
 
 init().catch(e => toast(e.message, true));

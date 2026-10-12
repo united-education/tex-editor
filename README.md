@@ -1,143 +1,145 @@
 # tex-editor
 
-Editor visual (estilo Word) para arquivos `.tex`. Você edita o texto
-formatado e o editor grava de volta no `.tex`, mudando **só** os caracteres
-que você mudou. O resto do arquivo fica idêntico, byte a byte: comentários,
-quebras de linha, `\,`, `---`, CRLF.
+A visual (Word-like) editor for `.tex` files. You edit the formatted text
+and the editor writes it back to the `.tex`, changing **only** the
+characters you changed. The rest of the file stays identical, byte for
+byte: comments, line breaks, `\,`, `---`, CRLF.
 
-## Uso
+## Usage
 
 ```bash
-tex-editor caminho/do/projeto          # uma pasta
-tex-editor caminho/do/projeto/main.tex # um arquivo
+tex-editor path/to/project            # a folder
+tex-editor path/to/project/main.tex   # a single file
 ```
 
-O comando abre o navegador em `http://localhost:7357` (no Windows/WSL, uma
-janela do Edge em modo app; no Linux, `xdg-open`).
-Opções: `--no-open` (não abre janela), `TEX_EDITOR_PORT=8000` (outra porta).
-O processo fica rodando no terminal. Ctrl+C encerra.
+The command opens the browser at `http://localhost:7357` (on Windows/WSL,
+an Edge window in app mode; on Linux, `xdg-open`).
+Options: `--no-open` (don't open a window), `TEX_EDITOR_PORT=8000` (another
+port). The process keeps running in the terminal; Ctrl+C stops it.
 
-## O que dá para fazer
+## What you can do
 
-| Ação | Como |
+| Action | How |
 |---|---|
-| Editar texto | clicar e digitar (aspas viram ``…'' sozinhas) |
-| Negrito / itálico / sublinhado | Ctrl+B / Ctrl+I / Ctrl+U |
-| Sobrescrito / subscrito | Ctrl+Shift+= / Ctrl+= |
-| Novo parágrafo ou novo `\item` | Enter |
-| Juntar com o anterior | Backspace no início |
-| Fórmula | clicar nela (prévia ao vivo) ou Ctrl+M para inserir |
-| Título / seção | seletor de estilo na barra |
-| Tabelas, figuras, ambientes | clicar abre o código com prévia |
-| Desfazer / refazer | Ctrl+Z / Ctrl+Y |
-| Ver o fonte ao lado | botão **Fonte** (também permite editar o fonte inteiro) |
-| Ver o que mudou | botão **Alterações** |
-| Salvar | Ctrl+S |
-| Salvar como | Ctrl+Shift+S (cópia ou `.tex` completo, veja abaixo) |
-| Códigos ocultos | botão **¶** (comentários, `\label`, `\noindent`…) |
+| Edit text | click and type (quotes become ``…'' automatically) |
+| Bold / italic / underline | Ctrl+B / Ctrl+I / Ctrl+U |
+| Superscript / subscript | Ctrl+Shift+= / Ctrl+= |
+| New paragraph or new `\item` | Enter |
+| Join with the previous one | Backspace at the start |
+| Formula | click it (live preview) or Ctrl+M to insert |
+| Heading / section | style selector in the toolbar |
+| Tables, figures, environments | clicking opens the code with a preview |
+| Undo / redo | Ctrl+Z / Ctrl+Y |
+| Source side by side | **Source** button (also lets you edit the whole source) |
+| See what changed | **Changes** button |
+| Save | Ctrl+S |
+| Save as | Ctrl+Shift+S (a copy or a complete `.tex`, see below) |
+| Hidden codes | **¶** button (comments, `\label`, `\noindent`…) |
 
-As caixas (`\newtcolorbox`) aparecem com as cores e os títulos do
-preâmbulo, que o editor lê dos `.tex` da pasta e das pastas acima.
+Boxes (`\newtcolorbox`) are shown with the colors and titles from the
+preamble, which the editor reads from the `.tex` files in the folder and
+the folders above it.
 
-## Diagramação
+## Page layout
 
-### O editor é a página
+### The editor is the page
 
-O editor compila o documento com o **tectonic** e desenha o texto como ele
-sai no PDF:
+The editor compiles the document with **tectonic** and draws the text the
+way it comes out in the PDF:
 
-- **Medidas do próprio LaTeX:** largura da mancha, corpo da letra,
-  entrelinha, recuo de parágrafo e margens vêm da compilação (o editor
-  acrescenta uma linha que escreve essas medidas no `.log`). Quando a fonte
-  do documento está no cache do tectonic, o editor usa a mesma fonte do PDF,
-  e as linhas quebram quase sempre nos mesmos lugares.
-- **Fim de cada página:** uma faixa mostra onde a página termina, inclusive
-  no meio de um parágrafo, com o espaço em branco que sobrou desenhado em
-  escala ("4,1 cm livres no fim da página 6"), a margem, o número da página e
-  o começo da seguinte.
-- **Onde cada página começa:** o editor lê, com o pdf.js, a primeira linha
-  de cada página do PDF e a procura no texto. Enquanto isso não chega, usa o
-  SyncTeX. Páginas que só têm figura, ou que vêm de outro arquivo, aparecem
-  indicadas na faixa.
-- **Figuras flutuantes** aparecem na página e na altura em que o LaTeX as
-  colocou no PDF. Se o LaTeX juntar figuras numa página sem texto, essa
-  página aparece também no editor.
-- **Estilos do preâmbulo:** caixas (`\newtcolorbox`), títulos
-  (`\titleformat`) e comandos que abrem parágrafo com etiqueta aparecem com
-  as cores, tamanhos e etiquetas definidos lá.
-- **Zoom:** botões − / + e **Ajustar** na barra. O botão **PDF** mostra o PDF
-  real ao lado, só para conferir.
+- **LaTeX's own measurements:** text width, font size, line spacing,
+  paragraph indent and margins come from the compilation (the editor adds a
+  line that writes these values to the `.log`). When the document's font is
+  in the tectonic cache, the editor uses the same font as the PDF, and lines
+  almost always break in the same places.
+- **End of each page:** a band shows where the page ends, even in the middle
+  of a paragraph, with the leftover blank space drawn to scale ("4.1 cm free
+  at the end of page 6"), the margin, the page number and the start of the
+  next page.
+- **Where each page starts:** the editor reads the first line of each PDF
+  page with pdf.js and finds it in the text. Until that is available, it
+  uses SyncTeX. Pages with only figures, or that come from another file, are
+  marked on the band.
+- **Floating figures** are shown on the page and at the height where LaTeX
+  placed them in the PDF. If LaTeX groups figures on a page without text,
+  that page appears in the editor too.
+- **Preamble styles:** boxes (`\newtcolorbox`), headings (`\titleformat`)
+  and commands that open a labeled paragraph are shown with the colors,
+  sizes and labels defined there.
+- **Zoom:** − / + and **Fit** buttons in the toolbar. The **PDF** button
+  shows the real PDF alongside, for checking only.
 
-A compilação só acontece quando você manda: botão **▶ Compilar** (ou F5).
-Ele fica cinza quando o PDF já corresponde ao texto e verde quando há
-mudanças. Nada é gravado no disco para isso: o editor compila a versão da
-tela numa pasta temporária.
+Compilation only happens when you ask for it: the **▶ Compile** button (or
+F5). It is gray when the PDF matches the text and green when there are
+changes. Nothing is written to disk for this: the editor compiles the
+on-screen version in a temporary folder.
 
-Passar o mouse num bloco mostra o tamanho dele na página, em cm
-("16,0 × 14,2 cm"). Legendas aparecem com o número da figura ("Figura 1.1:"),
-lido do `.aux` da última compilação. Texto que não sai no PDF não aparece.
+Hovering a block shows its size on the page in cm ("16.0 × 14.2 cm").
+Captions show the figure number ("Figura 1.1:", in the document's language),
+read from the `.aux` of the last compilation. Text that isn't printed in the
+PDF isn't shown.
 
-### Barra de propriedades
+### Properties bar
 
-Clique num bloco (ou na alça **⠿** à esquerda dele), ou ponha o cursor no
-texto, e a barra abaixo da barra principal mostra o bloco e a página onde ele
-está:
+Click a block (or the **⠿** grip to its left), or put the caret in the text,
+and the bar under the main toolbar shows the block and the page it is on:
 
-| Controle | O que faz no LaTeX |
+| Control | What it does in LaTeX |
 |---|---|
-| Letra A− / A+ / tamanho | envolve o bloco em `\begin{small}` … `\end{small}` (ou `footnotesize`, `large`…); "normal" tira |
-| Alinhar | `\begin{raggedright}`, `centering`, `raggedleft`; "justificado" tira |
-| Largura (bloco) | põe o bloco numa `minipage` da largura escolhida; 100% desfaz |
-| Largura (imagem) | argumento opcional da macro de imagem |
-| Imagem à esquerda / centro / direita | põe a imagem numa `minipage` da largura dela, alinhada |
-| Fixar / Deixar flutuar | troca `\imagem` (flutuante) por `\imagemH` (fixa) e vice-versa, quando o preâmbulo define as duas |
-| Espaço antes / depois | `\vspace{0.5\baselineskip}` antes ou depois; negativo aperta |
-| ↑ ↓ (ou Alt+↑ / Alt+↓) | sobe ou desce o bloco um lugar |
-| ◂ pág. / pág. ▸ | leva o bloco para a página anterior ou seguinte |
-| Nova página antes | `\newpage` antes do bloco |
-| Com o próximo / com o anterior | os dois blocos lado a lado em colunas |
-| Trocar lados, + Coluna, Iguais, Tirar da coluna, Desfazer colunas | mexem na linha de colunas |
-| Duplicar, Código, Excluir | também Delete num bloco sem texto selecionado |
+| Font A− / A+ / size | wraps the block in `\begin{small}` … `\end{small}` (or `footnotesize`, `large`…); "normal" removes it |
+| Align | `\begin{raggedright}`, `centering`, `raggedleft`; "justified" removes it |
+| Width (block) | puts the block in a `minipage` of the chosen width; 100% undoes it |
+| Width (image) | optional argument of the image macro |
+| Image left / center / right | puts the image in a `minipage` of its width, aligned |
+| Pin here / Let it float | swaps `\imagem` (floating) for `\imagemH` (fixed) and back, when the preamble defines both |
+| Space before / after | `\vspace{0.5\baselineskip}` before or after; negative tightens |
+| ↑ ↓ (or Alt+↑ / Alt+↓) | moves the block up or down one place |
+| ◂ p. / p. ▸ | moves the block to the previous or next page |
+| New page before | `\newpage` before the block |
+| With next / with previous | puts the two blocks side by side in columns |
+| Swap sides, + Column, Equal, Take out of column, Undo columns | edit the column row |
+| Duplicate, Code, Delete | also Delete on a block with no text selected |
 
-As camadas de letra e alinhamento são ambientes padrão do LaTeX, sem pacote
-novo:
+The font and alignment layers are standard LaTeX environments, with no new
+package:
 
 ```latex
 \begin{centering}
 \begin{small}
-Texto do bloco.
+Block text.
 
 \end{small}
 
 \end{centering}
 ```
 
-### Arrastar
+### Dragging
 
-Arraste a alça **⠿** de um bloco:
+Drag a block's **⠿** grip:
 
-- para antes ou depois de outro bloco, inclusive para dentro e para fora de
-  caixas e colunas;
-- para a borda direita ou esquerda de um bloco, e os dois ficam lado a lado;
-- para o **espaço livre no fim de uma página**, que fica destacado. Se o
-  bloco não couber ali, o LaTeX o leva para a página seguinte, e o editor
-  mostra isso na compilação seguinte.
+- before or after another block, including into and out of boxes and
+  columns;
+- to the right or left edge of a block, and the two end up side by side;
+- to the **free space at the end of a page**, which is highlighted. If the
+  block doesn't fit there, LaTeX moves it to the next page, and the editor
+  shows that on the next compilation.
 
-Perto da borda da janela a página rola sozinha, mais rápido quanto mais perto.
-O divisor entre colunas e o canto azul de uma imagem também se arrastam.
+Near the edge of the window the page scrolls by itself, faster the closer
+you get. The divider between columns and the blue corner of an image can
+also be dragged.
 
-### Espaço vertical
+### Vertical space
 
-Uma linha vazia não existe no LaTeX, então o editor não finge que existe:
-Enter numa linha vazia cria `\vspace{\baselineskip}`, e cada Enter seguinte
-soma uma linha. O espaço aparece com a altura que terá no PDF. Para mudar,
-arraste a borda de baixo dele ou use − / + na barra (¼ de linha). Os
-`\vspace`, `\medskip` e `\bigskip` que já estão no arquivo aparecem do mesmo
-jeito.
+An empty line doesn't exist in LaTeX, so the editor doesn't pretend it does:
+Enter on an empty line creates `\vspace{\baselineskip}`, and each further
+Enter adds one more line. The space is shown at the height it will have in
+the PDF. To change it, drag its bottom edge or use − / + in the bar (¼ of a
+line). Existing `\vspace`, `\medskip` and `\bigskip` in the file are shown
+the same way.
 
-### Colunas e imagens
+### Columns and images
 
-As colunas viram `minipage` lado a lado:
+Columns become side-by-side `minipage`s:
 
 ```latex
 \par\noindent
@@ -153,89 +155,88 @@ As colunas viram `minipage` lado a lado:
 \end{minipage}\par
 ```
 
-O `\vspace{0pt}` alinha as colunas pelo topo. Dentro de uma coluna ou caixa,
-`\imagem` vira `\imagemH`, porque o LaTeX não aceita
-figura flutuante ali.
+The `\vspace{0pt}` aligns the columns at the top. Inside a column or box,
+`\imagem` becomes `\imagemH`, because LaTeX doesn't allow a floating figure
+there.
 
-O editor reconhece as macros de imagem definidas no preâmbulo (comandos que
-chamam `\includegraphics`). Na primeira vez que você muda a largura de uma
-imagem, ele pede para alterar a definição da macro: a largura passa a ser um
-argumento opcional, e as imagens que já existem mantêm a largura atual.
+The editor recognizes the image macros defined in the preamble (commands
+that call `\includegraphics`). The first time you change an image's width,
+it asks to change the macro's definition: the width becomes an optional
+argument, and existing images keep their current width.
 
-O tectonic tem que estar instalado, em `~/.local/bin/tectonic` ou no caminho
-da variável `TEX_EDITOR_TECTONIC`. O pdf.js e o KaTeX vêm de CDN, então o
-editor precisa de internet.
+tectonic must be installed, in `~/.local/bin/tectonic` or at the path in the
+`TEX_EDITOR_TECTONIC` variable. pdf.js and KaTeX come from a CDN, so the
+editor needs internet access.
 
-## Arquivos que incluem outros (`\input`, `\include`)
+## Files that include others (`\input`, `\include`)
 
-Cada `.tex` é editado separadamente. Uma linha `\input{capitulos/cap01}`
-aparece como um botão **Abrir**. **Salvar grava todos os arquivos
-alterados**, porque uma mudança de diagramação pode mexer no preâmbulo
-também. Os arquivos com alterações pendentes ficam marcados com ● na lista.
+Each `.tex` is edited on its own. A line `\input{chapters/ch01}` shows up as
+an **Open** button. **Save writes every changed file**, because a layout
+change may touch the preamble too. Files with pending changes are marked
+with ● in the list.
 
-**Salvar como** oferece duas opções:
+**Save as** offers two options:
 
-- **Cópia deste arquivo:** grava o arquivo como está, com os `\input`
-  intactos. Eles continuam apontando para os mesmos arquivos. O editor passa
-  a trabalhar na cópia, e o original fica como estava no disco.
-- **Arquivo .tex completo:** troca cada `\input` e `\include` pelo conteúdo
-  do arquivo, recursivamente, e grava um único `.tex` com marcas
-  `% ===== início de … =====` e `% ===== fim de … =====`. Os caminhos são
-  resolvidos como o LaTeX faz, a partir da pasta do arquivo principal. Um
-  `\include` ganha os `\clearpage` que o LaTeX colocaria. As edições ainda
-  não salvas entram como estão no editor. Use no arquivo principal, o que
-  tem `\documentclass`, para obter um `.tex` que compila sozinho.
+- **Copy of this file:** saves the file as is, with the `\input`s intact.
+  They keep pointing to the same files. The editor switches to the copy,
+  and the original stays as it was on disk.
+- **Complete .tex file:** replaces each `\input` and `\include` with the
+  file's content, recursively, and saves a single `.tex` with
+  `% ===== start of … =====` and `% ===== end of … =====` markers. Paths are
+  resolved the way LaTeX does, from the main file's folder. An `\include`
+  gets the `\clearpage`s LaTeX would add. Unsaved edits go in as they are in
+  the editor. Use it on the main file, the one with `\documentclass`, to get
+  a `.tex` that compiles on its own.
 
-Limites do `.tex` completo:
-- Imagens, `.sty` e `.bib` não são copiados. Salve na mesma pasta do original
-  para os caminhos continuarem valendo.
-- Um `\input` dentro de uma macro não é expandido, porque depende de
-  condições avaliadas na compilação.
-- Inclusões circulares e arquivos não encontrados são listados no aviso.
+Limits of the complete `.tex`:
+- Images, `.sty` and `.bib` files aren't copied. Save in the same folder as
+  the original so the paths keep working.
+- An `\input` inside a macro isn't expanded, because it depends on
+  conditions evaluated at compile time.
+- Circular inclusions and missing files are listed in the warning.
 
-## Segurança
+## Safety
 
-- Ao abrir, cada trecho é reconstruído a partir do modelo e comparado com o
-  original. Um trecho que não bate fica "travado" e só pode ser editado como
-  código.
-- Na primeira gravação de cada arquivo, a versão do disco vai para
+- On opening, each fragment is rebuilt from the model and compared with the
+  original. A fragment that doesn't match is "locked" and can only be edited
+  as code.
+- On the first save of each file, the on-disk version goes to
   `~/.local/share/tex-editor/backups/`.
-- Se o arquivo mudar no disco (outro editor, git), o editor recarrega sozinho
-  ou avisa quando há alterações não salvas. Ao salvar, ele recusa sobrescrever
-  uma versão mais nova sem confirmação.
+- If the file changes on disk (another editor, git), the editor reloads it
+  by itself, or warns you when there are unsaved changes. When saving, it
+  refuses to overwrite a newer version without confirmation.
 
-Para conferir a fidelidade numa pasta inteira (quantos trechos ficariam
-travados):
+To check fidelity on a whole folder (how many fragments would be locked):
 
 ```bash
-tex-editor --check caminho/da/pasta
+tex-editor --check path/to/folder
 ```
 
-## Compilar
+## Building
 
 ```bash
-cargo build --release          # binário em target/release/tex-editor
-cargo install --path .         # instala em ~/.cargo/bin
+cargo build --release          # binary in target/release/tex-editor
+cargo install --path .         # installs into ~/.cargo/bin
 cargo test
 ```
 
-## Como funciona
+## How it works
 
-- `src/latex.rs` divide o arquivo em blocos que cobrem tudo, sem lacunas:
-  parágrafo, item, título, ambiente, tabela, comentário, comando. Cada
-  caractere exibido guarda o fonte que o gerou. Ao editar, o texto novo é
-  alinhado com o antigo (prefixo, sufixo e LCS), e só o que mudou é
-  reescapado.
-- `src/styles.rs` lê do preâmbulo os estilos de caixas, títulos e macros.
-- `src/main.rs` é um servidor HTTP local (`tiny_http`) com o estado de cada
-  arquivo e o histórico de desfazer.
-- `src/build.rs` achata o arquivo principal com as versões da tela, anotando
-  a origem de cada linha. Depois compila com o tectonic numa thread e
-  converte o SyncTeX em retângulos por linha do fonte.
-- `src/ops.rs` tem as operações de diagramação sobre o fonte: mover, colunas,
-  larguras, alinhamento de imagens, quebra de página e a largura opcional das
-  macros de imagem.
-- `web/` é a interface. `app.js` cuida da edição, `pages.js` do PDF, do modo
-  página e das quebras de página, e `layout.js` da seleção, da barra de
-  propriedades, da alça, do arraste, das colunas e das imagens. KaTeX, com
-  mhchem, e pdf.js vêm de CDN.
+- `src/latex.rs` splits the file into blocks that cover everything, with no
+  gaps: paragraph, item, heading, environment, table, comment, command. Each
+  displayed character keeps the source that produced it. When you edit, the
+  new text is aligned with the old one (prefix, suffix and LCS), and only
+  what changed is re-escaped.
+- `src/styles.rs` reads box, heading and macro styles from the preamble.
+- `src/main.rs` is a local HTTP server (`tiny_http`) holding each file's
+  state and the undo history.
+- `src/build.rs` flattens the main file with the on-screen versions,
+  recording where each line came from. Then it compiles with tectonic in a
+  thread and turns SyncTeX into rectangles per source line.
+- `src/ops.rs` holds the layout operations on the source: moving, columns,
+  widths, image alignment, page breaks and the optional width of image
+  macros.
+- `web/` is the interface. `app.js` handles editing; `pages.js` the PDF,
+  page view and page breaks; `layout.js` selection, the properties bar, the
+  grip, dragging, columns and images. KaTeX (with mhchem) and pdf.js come
+  from a CDN.

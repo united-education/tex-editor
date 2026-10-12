@@ -63,7 +63,7 @@ button { font: inherit; }
 
 .blk { outline: none; border-radius: 3px; white-space: pre-wrap; word-wrap: break-word; margin: 0 0 .7em; position: relative; }
 .blk:focus-within { background: #fbfcff; box-shadow: -10px 0 0 #fbfcff, 10px 0 0 #fbfcff, -12px 0 0 #dfe8fb; }
-.blk:empty::before { content: "Digite aqui…"; color: #b5b9bf; }
+.blk:empty::before { content: "Type here…"; color: #b5b9bf; }
 .blk.locked { background: #fff6f6; cursor: pointer; }
 h1.blk { font-size: 1.9em; line-height: 1.2; margin: .2em 0 .8em; font-weight: 700; }
 h2.blk { font-size: 1.45em; line-height: 1.25; margin: 1.4em 0 .6em; font-weight: 700; }
@@ -191,7 +191,7 @@ body.codes .comment { display: block; }
 .sa-info .warn { color: #8a5a00; }
 .sa-info .muted { color: var(--muted); }
 
-/* ---------- páginas (PDF real) ---------- */
+/* ---------- pages (actual PDF) ---------- */
 #pages { width: 38%; min-width: 300px; border-left: 1px solid var(--line); background: #d9dce1; display: flex; flex-direction: column; }
 #pages .src-head { background: var(--chrome); }
 #pages-list { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
@@ -215,7 +215,7 @@ body.codes .comment { display: block; }
 .buildinfo .log { font: 11.5px/1.45 ui-monospace, Consolas, monospace; background: #f6f7f9; padding: 8px; border-radius: 5px; max-height: 40vh; overflow: auto; white-space: pre-wrap; }
 .buildinfo .warn { color: #8a5a00; }
 
-/* marca de início de página dentro do texto */
+/* page-start mark inside the text */
 .pagemark { display: flex; align-items: center; gap: 10px; margin: 14px -40px 12px; padding: 3px 40px; border-top: 2px dashed #c3c8cf; font: 11.5px Inter, sans-serif; color: #6a737d; cursor: pointer; user-select: none; position: relative; }
 .pagemark .pm-n { font-weight: 600; color: #3d4450; background: #fff; padding: 1px 8px; border: 1px solid #c3c8cf; border-radius: 10px; margin-top: -14px; }
 .pagemark .pm-prev { margin-top: -14px; background: #fff; padding: 0 4px; }
@@ -229,13 +229,13 @@ body.codes .comment { display: block; }
 .builderr { outline: 2px solid var(--danger) !important; outline-offset: 2px; }
 .builderr::after { content: attr(data-err); display: block; font: 12px Inter, sans-serif; color: var(--danger); margin-top: 4px; }
 
-/* blocos de cola (\par\noindent, \hfill) e quebras de página */
+/* glue blocks (\par\noindent, \hfill) and page breaks */
 .glue { display: none; }
 body.codes .glue { display: block; font: 11px ui-monospace, Consolas, monospace; color: #9aa0a6; }
 .cmd.pbreak { border-top: 2px solid #e08a00; color: #b06a00; padding-top: 3px; margin: 14px 0; }
 .cmd.pbreak .pb-label { font: 600 11.5px Inter, sans-serif; text-transform: uppercase; letter-spacing: .04em; }
 
-/* colunas lado a lado (minipages) */
+/* side-by-side columns (minipages) */
 .row { display: flex; justify-content: space-between; gap: 0; margin: .6em 0 .9em; align-items: flex-start; }
 .row > .col { position: relative; min-width: 0; margin: 0; }
 .env.col { border: 1px dashed #b9c3d0 !important; background: rgba(240,244,250,.5) !important; border-radius: 4px; }
@@ -245,7 +245,7 @@ body.codes .glue { display: block; font: 11px ui-monospace, Consolas, monospace;
 .col-handle::after { content: ""; position: absolute; top: 20%; bottom: 20%; left: 4px; width: 2px; background: #b9c3d0; border-radius: 1px; }
 .col-handle:hover::after { background: var(--accent); }
 
-/* alça, menu e arraste */
+/* handle, menu and drag */
 .grip { position: fixed; z-index: 30; width: 22px; height: 26px; line-height: 26px; text-align: center; font-size: 15px; color: #8a919a; border-radius: 5px; cursor: grab; user-select: none; touch-action: none; }
 .grip:hover { background: #e8eaed; color: var(--ink); }
 body.dragging, body.dragging * { cursor: grabbing !important; user-select: none !important; }
@@ -266,10 +266,10 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none 
 .img-w { position: absolute; top: 8px; right: 8px; background: rgba(36,41,47,.85); color: #fff; font: 600 12px Inter, sans-serif; padding: 3px 8px; border-radius: 4px; pointer-events: none; z-index: 3; }
 .macro[data-img] { position: relative; }
 .macro .marg.mhide { display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; opacity: .5; font-size: .82em; font-family: Inter, sans-serif; }
-.macro .marg.mhide::before { content: "não impresso · "; font-weight: 600; }
+.macro .marg.mhide::before { content: "not printed · "; font-weight: 600; }
 .macro .marg.mhide:focus { -webkit-line-clamp: unset; opacity: .85; }
 
-/* ---------- modo página: o editor com as medidas e a fonte do PDF ---------- */
+/* ---------- page mode: the editor with the PDF's measurements and font ---------- */
 @font-face { font-family: "LM Roman"; src: url(/font/lmroman10-regular.otf); }
 @font-face { font-family: "LM Roman"; src: url(/font/lmroman10-bold.otf); font-weight: 700; }
 @font-face { font-family: "LM Roman"; src: url(/font/lmroman10-italic.otf); font-style: italic; }
@@ -291,7 +291,7 @@ body.pageview .macro.solo:hover { border-color: #d9cce3; }
 .env.decl { margin: 0; }
 .env.decl > .env-b > .blk:first-child { margin-top: 0; }
 
-/* fim de página: espaço livre (em escala), margens e a página seguinte */
+/* end of page: free space (to scale), margins and the next page */
 .pband { display: block; position: relative; user-select: none; cursor: default; font-family: Inter, sans-serif; text-indent: 0; line-height: 1.2; text-align: left; white-space: normal; }
 .pband > * { display: block; }
 .pband .pb-blank { margin: 0 var(--mr, 0) 0 var(--ml, 0); }
@@ -310,11 +310,11 @@ body.pageview .macro.solo:hover { border-color: #d9cce3; }
 .pband.last .pb-foot { display: none; }
 .pband.stale .pb-blank, .pband.stale .pb-label { opacity: .5; }
 
-/* figura flutuante: o LaTeX escolhe a página */
+/* float figure: LaTeX picks the page */
 #page .floatp { outline: 1px dashed #e0a040; outline-offset: 3px; }
-#page .floatp::before { content: "flutua → pág. " attr(data-fp); position: absolute; right: 0; top: -1.5em; font: 11px Inter, sans-serif; color: #b06a00; background: #fff8e6; padding: 1px 6px; border-radius: 3px; text-indent: 0; z-index: 1; }
+#page .floatp::before { content: "floats → p. " attr(data-fp); position: absolute; right: 0; top: -1.5em; font: 11px Inter, sans-serif; color: #b06a00; background: #fff8e6; padding: 1px 6px; border-radius: 3px; text-indent: 0; z-index: 1; }
 
-/* espaço vertical (\vspace): altura real, borda de baixo arrastável */
+/* vertical space (\vspace): real height, draggable bottom edge */
 .vsp { position: relative; margin: 0; cursor: pointer; }
 .vsp::before { content: ""; position: absolute; left: -14px; top: 0; bottom: 0; border-left: 2px solid #f0c27a; }
 .vsp:hover, .vsp.sel { background: repeating-linear-gradient(0deg, rgba(224,138,0,.08) 0 4px, transparent 4px 8px); }
@@ -323,9 +323,9 @@ body.pageview .macro.solo:hover { border-color: #d9cce3; }
 .vsp.neg { border-top: 2px dotted #e57373; }
 .vsp-h { position: absolute; left: 0; right: 0; bottom: -4px; height: 9px; cursor: ns-resize; z-index: 2; }
 .vsp-h:hover { background: rgba(224,138,0,.35); }
-.blk.phantom:empty::before { content: "Linha vazia: não aparece no PDF. Digite um texto, ou tecle Enter de novo para criar um espaço de 1 linha."; font: 12px Inter, sans-serif; color: #9aa0a6; }
+.blk.phantom:empty::before { content: "Empty line: not shown in the PDF. Type some text, or press Enter again to create a 1-line space."; font: 12px Inter, sans-serif; color: #9aa0a6; }
 
-/* seleção e barra de propriedades */
+/* selection and properties bar */
 #page .sel { outline: 2px solid var(--accent) !important; outline-offset: 3px; border-radius: 2px; }
 #props { display: flex; align-items: center; gap: 4px; padding: 5px 10px; background: #fff; border-bottom: 1px solid var(--line); font: 12.5px Inter, sans-serif; flex-wrap: wrap; min-height: 40px; }
 .pp-hint { color: var(--muted); }
@@ -349,7 +349,7 @@ body.pageview .macro.solo:hover { border-color: #d9cce3; }
 #zoom-v { font-size: 12px; min-width: 38px; text-align: center; color: var(--muted); }
 .drop-ind.box { background: rgba(47,111,214,.16); border: 2px solid var(--accent); }
 .pband .pb-rest { position: absolute; left: var(--ml, 40px); bottom: -34px; font-size: 11.5px; color: var(--muted); }
-/* comandos que abrem parágrafo (\estrategia{...}): como no PDF */
+/* commands that open a paragraph (\estrategia{...}): as in the PDF */
 .macro.mblock { display: block; border: 0; background: transparent; padding: 0; margin: 0; border-radius: 0; text-indent: 0; }
 .macro.mblock > .mname { display: none; }
 .macro.mblock:hover { outline: 1px dashed #d9cce3; outline-offset: 1px; }
@@ -364,14 +364,14 @@ body.pageview #page h1.blk.heading.tf { margin: .3em 0 1.2em; }
 body.pageview #page h2.blk.heading.tf { margin: 1.1em 0 .55em; }
 body.pageview #page h3.blk.heading.tf, body.pageview #page h4.blk.heading.tf { margin: 1em 0 .45em; }
 .row[data-align="right"] { justify-content: flex-end; }
-/* modo página: sem o nome técnico do ambiente no título das caixas */
+/* page mode: no technical environment name in the box titles */
 body.pageview .env > .env-h .envname { display: none; }
 
-/* ---------- modo página: medidas do LaTeX (1 pt = var(--pt)) ---------- */
-/* texto que não sai no PDF não aparece */
+/* ---------- page mode: LaTeX measurements (1 pt = var(--pt)) ---------- */
+/* text that is not printed in the PDF is hidden */
 .macro .marg.mhide { display: none !important; }
 body.pageview #page .katex, body.pageview #page .atom.k-math .katex, body.pageview #page .atom.k-ce .katex { font-size: 1em; }
-/* caixas tcolorbox: borda, cantos, recuos e espaço antes/depois do preâmbulo */
+/* tcolorbox boxes: border, corners, padding and space before/after the preamble */
 body.pageview #page .env.tcb {
   margin: calc(var(--bskip) * var(--pt)) 0 calc(var(--askip) * var(--pt));
   background: var(--bg-env, #f2f2f2); box-shadow: none; overflow: hidden;
@@ -390,23 +390,23 @@ body.pageview #page .env.tcb > .env-b {
 body.pageview #page .env.tcb.small > .env-b { font-size: 0.913em; }
 body.pageview #page .env.tcb > .env-b > :first-child { margin-top: 0; }
 body.pageview #page .env.tcb > .env-b > :last-child { margin-bottom: 0; }
-/* listas: topsep e itemsep do LaTeX/enumitem */
+/* lists: LaTeX/enumitem topsep and itemsep */
 body.pageview #page .list { margin: calc(var(--topsep, 9) * var(--pt)) 0; padding-left: 2.5em; }
 body.pageview #page .list .blk.item { margin: 0; }
 body.pageview #page .list > .blk.item + .blk.item { margin-top: calc(var(--itemgap, 9) * var(--pt)); }
 body.pageview #page .list .blk.item::before { left: -2.5em; width: 2em; color: inherit; }
-/* títulos (titlesec): antes 3,5ex / depois 2,3ex na seção; 3,25ex / 1,5ex na subseção */
+/* headings (titlesec): before 3.5ex / after 2.3ex for section; 3.25ex / 1.5ex for subsection */
 body.pageview #page .blk.heading[data-h="section"] { margin: calc(3.5 * var(--ex)) 0 calc(2.3 * var(--ex)); }
 body.pageview #page .blk.heading[data-h="subsection"], body.pageview #page .blk.heading[data-h="subsubsection"] { margin: calc(3.25 * var(--ex)) 0 calc(1.5 * var(--ex)); }
 body.pageview #page .blk.heading + .blk.para { text-indent: 0; }
-/* citação do LaTeX: recuo de 2,5em dos dois lados, sem itálico */
+/* LaTeX quote: 2.5em indent on both sides, no italics */
 body.pageview #page .env.quote > .env-b { padding: 0 2.5em; font-style: normal; }
 body.pageview #page .env.quote, body.pageview #page .env.center { margin: calc(9 * var(--pt)) 0; }
-/* imagens: sem folga extra; ambiente center em volta (topsep + partopsep) */
+/* images: no extra slack; surrounding center environment (topsep + partopsep) */
 body.pageview #page .macro .mimg { margin: 0 auto; border-radius: 0; }
 body.pageview #page .macro.solo.mcenter { margin: calc(12 * var(--pt)) 0; }
 body.pageview #page .macro .marg.mcentered { text-align: center; text-indent: 0; }
-/* legenda (\caption): "Figura 1.1:" + texto; centralizada se cabe numa linha */
+/* caption (\caption): "Figura 1.1:" + text; centered if it fits on one line */
 .macro .capname { user-select: none; }
 body.pageview #page .macro.solo .marg.mcap { display: inline; }
 body.pageview #page .macro.solo { text-align: center; }
@@ -414,25 +414,25 @@ body.pageview #page .macro.solo .capname { display: inline; }
 .macro .capwrap { display: block; }
 body.pageview #page .macro .capwrap { display: table; margin: calc(10 * var(--pt)) auto 0; text-align: justify; text-indent: 0; hyphens: auto; }
 body.pageview #page .macro .capwrap .marg { display: inline !important; padding: 0; border: 0; }
-/* compilar só no botão: cinza quando o PDF está em dia */
+/* build only via the button: gray when the PDF is up to date */
 .play { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line); background: #f1f3f5; color: #9aa0a6; font: 600 13px Inter, sans-serif; cursor: default; margin-right: 6px; }
 .play.need { background: #2e7d32; border-color: #2e7d32; color: #fff; cursor: pointer; }
 .play.need:hover { background: #256b29; }
-/* tamanho do bloco em cm */
+/* block size in cm */
 .measure { position: fixed; z-index: 33; pointer-events: none; background: #1f6feb; color: #fff; font: 600 11.5px Inter, sans-serif; padding: 2px 7px; border-radius: 4px; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
-/* modo página: nada que não sai no PDF (o id da imagem, o contorno da figura flutuante) */
+/* page mode: nothing that isn't printed in the PDF (the image id, the float figure outline) */
 body.pageview #page .macro[data-img] > .mraw { display: none; }
 body.pageview #page .floatp { outline: 0; }
 body.pageview #page .floatp::before { display: none; }
 body.pageview #page .floatp:hover, body.pageview #page .floatp.sel { outline: 1px dashed #e0a040; }
 body.pageview #page .floatp:hover::before, body.pageview #page .floatp.sel::before { display: block; }
-/* o TeX aperta um pouco os espaços para caber mais uma palavra; o navegador só estica.
-   -0,05em deixa 79% dos parágrafos com o mesmo número de linhas do PDF (era 66%) */
+/* TeX squeezes spaces a little to fit one more word; the browser only stretches.
+   -0.05em gives 79% of paragraphs the same line count as the PDF (was 66%) */
 body.pageview #page { word-spacing: -0.05em; }
 body.pageview #page .pband, body.pageview #page .env-h { word-spacing: normal; }
-/* \begin{raggedright}/centering/raggedleft: o parágrafo segue o alinhamento do envoltório */
+/* \begin{raggedright}/centering/raggedleft: the paragraph follows the enclosing alignment */
 #page .env-b.aligned .blk, body.pageview #page .env-b.aligned .blk.para { text-align: inherit; text-indent: 0; hyphens: manual; }
 .pg { cursor: default; }
-/* figura flutuante desenhada na página onde o PDF a pôs */
+/* float figure drawn on the page where the PDF placed it */
 .fslot { display: block; text-indent: 0; text-align: initial; white-space: normal; }
 .fhome { display: none !important; }

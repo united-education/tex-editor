@@ -1,5 +1,5 @@
-//! Compilação em segundo plano (tectonic + SyncTeX) e mapa
-//! linha do fonte -> retângulos nas páginas do PDF.
+//! Background compilation (tectonic + SyncTeX) and the map from
+//! source line -> rectangles on the PDF pages.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// Origem de cada linha do arquivo achatado: (índice do arquivo, linha 1-based).
+/// Origin of each line of the flattened file: (file index, 1-based line).
 #[derive(Default, Clone)]
 pub struct LineMap {
     pub files: Vec<String>,
@@ -17,11 +17,11 @@ pub struct LineMap {
 
 pub const NO_FILE: u16 = u16::MAX;
 
-/// Primeira linha do arquivo compilado: escreve no .log as medidas da página
-/// (em pt), já com o geometry aplicado.
+/// First line of the compiled file: writes the page measurements (in pt) to
+/// the .log, with geometry already applied.
 pub const GEOM_PROBE: &str = "\\makeatletter\\ifdefined\\AddToHook\\AddToHook{begindocument/end}{\\typeout{TEXEDG \\strip@pt\\textwidth\\space\\strip@pt\\textheight\\space\\f@size\\space\\strip@pt\\dimexpr\\baselineskip\\relax\\space\\strip@pt\\parindent\\space\\strip@pt\\dimexpr\\parskip\\relax}\\typeout{TEXEDM \\strip@pt\\dimexpr1in+\\voffset+\\topmargin+\\headheight+\\headsep\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\oddsidemargin\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\evensidemargin\\relax\\space\\strip@pt\\paperwidth\\space\\strip@pt\\paperheight}}\\fi\\makeatother\n";
 
-/// Medidas da página, em pt.
+/// Page measurements, in pt.
 #[derive(Clone, Copy, Default, serde::Serialize)]
 pub struct Geom {
     pub tw: f32,
@@ -54,7 +54,7 @@ impl LineMap {
         self.files.push(rel.to_string());
         (self.files.len() - 1) as u16
     }
-    /// Acrescenta `text` (vindo de `file`, a partir da linha `line`) à saída.
+    /// Appends `text` (coming from `file`, starting at line `line`) to the output.
     pub fn emit(&mut self, out: &mut String, text: &str, file: u16, mut line: u32) {
         for ch in text.chars() {
             if out.is_empty() || out.ends_with('\n') {
@@ -92,14 +92,14 @@ pub struct BuildResult {
     pub pages: usize,
     pub page_w: f32,
     pub page_h: f32,
-    /// rel -> linha -> retângulos
+    /// rel -> line -> rectangles
     pub hits: HashMap<String, HashMap<u32, Vec<Rect>>>,
-    /// rel -> linha -> linhas de base impressas (página, y em meio bp)
+    /// rel -> line -> printed baselines (page, y in half bp)
     pub bases: Bases,
     pub snapshots: HashMap<String, String>,
     pub ms: u128,
     pub geom: Option<Geom>,
-    /// \label -> número ("fig:cap03-gota" -> "1.1"), do .aux
+    /// \label -> number ("fig:cap03-gota" -> "1.1"), from the .aux
     pub labels: HashMap<String, String>,
 }
 
@@ -163,7 +163,7 @@ fn build_dir(main: &str) -> PathBuf {
     std::env::temp_dir().join("tex-editor-build").join(safe)
 }
 
-/// Coloca o trabalho na fila do arquivo principal; dispara se estiver livre.
+/// Queues the job for the main file; starts it right away if the slot is idle.
 pub fn submit(builds: &Builds, job: Job) {
     let mut g = builds.lock().unwrap();
     let slot = g.entry(job.main.clone()).or_default();
@@ -217,7 +217,7 @@ fn spawn(builds: Builds, job: Job, seq: u64) {
 fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, String)> {
     let t0 = Instant::now();
     let Some(tec) = tectonic() else {
-        return Err((vec![BuildError { rel: None, line: None, msg: "O tectonic não foi encontrado. Instale com: curl --proto '=https' --tlsv1.2 -fsSL https://drop-sh.fullyjustified.net | sh  (e mova para ~/.local/bin)".into() }], String::new()));
+        return Err((vec![BuildError { rel: None, line: None, msg: "tectonic was not found. Install it with: curl --proto '=https' --tlsv1.2 -fsSL https://drop-sh.fullyjustified.net | sh  (and move it to ~/.local/bin)".into() }], String::new()));
     };
     let dir = build_dir(&job.main);
     let _ = std::fs::create_dir_all(&dir);
@@ -235,7 +235,7 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
         .output();
     let out = match out {
         Ok(o) => o,
-        Err(e) => return Err((vec![BuildError { rel: None, line: None, msg: format!("Não consegui rodar o tectonic: {}", e) }], String::new())),
+        Err(e) => return Err((vec![BuildError { rel: None, line: None, msg: format!("Could not run tectonic: {}", e) }], String::new())),
     };
     let mut log = String::from_utf8_lossy(&out.stdout).to_string();
     log.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -244,7 +244,7 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
     }
     let pdf_src = dir.join("main.pdf");
     let pdf = dir.join(format!("out-{}.pdf", seq));
-    // mantém só o PDF atual e o anterior (o navegador pode estar lendo)
+    // keep only the current and the previous PDF (the browser may still be reading it)
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
@@ -256,15 +256,15 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
         }
     }
     if std::fs::copy(&pdf_src, &pdf).is_err() {
-        return Err((vec![BuildError { rel: None, line: None, msg: "A compilação não gerou PDF.".into() }], tail(&log)));
+        return Err((vec![BuildError { rel: None, line: None, msg: "The build did not produce a PDF.".into() }], tail(&log)));
     }
     let geom = geom_of(&std::fs::read_to_string(dir.join("main.log")).unwrap_or_default()).or_else(|| geom_of(&log));
-    // o tamanho do papel vem do LaTeX (o /MediaBox costuma estar comprimido)
+    // the paper size comes from LaTeX (the /MediaBox is usually compressed)
     let (page_w, page_h) = match geom {
         Some(g) if g.pw > 0.0 => (g.pw * 72.0 / 72.27, g.ph * 72.0 / 72.27),
         _ => media_box(&pdf).unwrap_or((595.0, 842.0)),
     };
-    // cabeçalho e rodapé ficam de fora: só a mancha de texto conta
+    // header and footer are left out: only the text block counts
     let cuts = match geom {
         Some(g) => ((g.top - 2.0) * 72.0 / 72.27, (g.top + g.th) * 72.0 / 72.27 + 8.0),
         None => (page_h * 0.075, page_h * 0.925),
@@ -282,7 +282,7 @@ fn tail(s: &str) -> String {
 }
 
 fn parse_errors(log: &str, dir: &Path, map: &LineMap) -> Vec<BuildError> {
-    // o .log do TeX tem "! Mensagem" seguido de "l.123 ..."
+    // the TeX .log has "! Message" followed by "l.123 ..."
     let mut out = vec![];
     let texlog = std::fs::read_to_string(dir.join("main.log")).unwrap_or_default();
     let lines: Vec<&str> = texlog.lines().collect();
@@ -310,7 +310,7 @@ fn parse_errors(log: &str, dir: &Path, map: &LineMap) -> Vec<BuildError> {
         }
     }
     if out.is_empty() {
-        out.push(BuildError { rel: None, line: None, msg: "A compilação falhou (veja o registro).".into() });
+        out.push(BuildError { rel: None, line: None, msg: "The build failed (see the log).".into() });
     }
     out
 }
@@ -330,7 +330,7 @@ fn media_box(pdf: &Path) -> Option<(f32, f32)> {
 
 const SP_TO_BP: f32 = 72.0 / 72.27 / 65536.0;
 
-/// Lê o .synctex.gz e devolve (nº de páginas, rel -> linha -> retângulos).
+/// Reads the .synctex.gz and returns (page count, rel -> line -> rectangles).
 fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashMap<String, HashMap<u32, Vec<Rect>>>, Bases)> {
     let f = std::fs::File::open(path).ok()?;
     let mut s = String::new();
@@ -400,7 +400,7 @@ fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashM
             continue;
         }
         let rel = &map.files[f as usize];
-        // cola, kern e matemática ficam na linha de base: uma por linha impressa
+        // glue, kern and math sit on the baseline: one per printed line
         if matches!(t, b'g' | b'k' | b'x' | b'$') {
             let key = (page, (y * 2.0).round() as i32);
             let bv = bases.entry(rel.clone()).or_default().entry(sl).or_default();
@@ -409,7 +409,7 @@ fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashM
             }
         }
         let v = out.entry(rel.clone()).or_default().entry(sl).or_default();
-        // junta com o último retângulo da mesma linha/página quando se tocam
+        // merge with the last rectangle of the same line/page when they touch
         if let Some(last) = v.last_mut() {
             if last.p == page && y0 < last.y1 + 3.0 && y1 > last.y0 - 3.0 {
                 last.x0 = last.x0.min(x);
@@ -424,7 +424,7 @@ fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashM
     Some((pages, out, bases))
 }
 
-/// Retângulos (um por página) de cada faixa de linhas [l0, l1].
+/// Rectangles (one per page) for a line range [l0, l1].
 pub fn rects_for(hits: &HashMap<u32, Vec<Rect>>, l0: u32, l1: u32) -> Vec<Rect> {
     let mut per: Vec<Rect> = vec![];
     for l in l0..=l1 {

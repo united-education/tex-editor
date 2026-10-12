@@ -1,11 +1,11 @@
-//! Parser LaTeX "preservador de fonte".
+//! "Source-preserving" LaTeX parser.
 //!
-//! O documento é dividido em BLOCOS que cobrem o arquivo inteiro, sem
-//! lacunas: concat(blocos.src) == fonte. Blocos de texto (parágrafo, item,
-//! título) têm um modelo inline editável; todo o resto é mantido como fonte
-//! bruta. Cada caractere exibido guarda o trecho de fonte que o gerou
-//! (`segs`), então um bloco não editado é reescrito byte a byte, e um bloco
-//! editado só muda nos caracteres que de fato mudaram.
+//! The document is split into BLOCKS that cover the whole file with no
+//! gaps: concat(blocks.src) == source. Text blocks (paragraph, item,
+//! heading) have an editable inline model; everything else is kept as raw
+//! source. Each displayed character keeps the source snippet that produced
+//! it (`segs`), so an unedited block is written back byte for byte, and an
+//! edited block only changes in the characters that actually changed.
 
 use serde::{Deserialize, Serialize};
 
@@ -268,7 +268,7 @@ impl<'a> P<'a> {
         self.s.get(i..).map_or(false, |r| r.starts_with(pat))
     }
 
-    /// `\name` em i, seguido de não-letra.
+    /// `\name` at i, followed by a non-letter.
     fn starts_cmd(&self, i: usize, name: &str) -> bool {
         if !self.starts(i, "\\") || !self.starts(i + 1, name) {
             return false;
@@ -306,7 +306,7 @@ impl<'a> P<'a> {
         }
         i
     }
-    /// Espaços até o fim da linha (inclui o \n) se a linha só tem espaços.
+    /// Whitespace up to the end of the line (including the \n) if the rest of the line is blank.
     fn eat_rest_ws(&self, k: usize) -> usize {
         let j = self.skip_sp(k);
         if j >= self.b.len() {
@@ -319,7 +319,7 @@ impl<'a> P<'a> {
             k
         }
     }
-    /// Fim de bloco de texto: espaços e um \n.
+    /// End of a text block: whitespace and one \n.
     fn eat_post(&self, k: usize) -> usize {
         let j = self.skip_sp(k);
         if j < self.b.len() && self.b[j] == b'\n' {
@@ -331,7 +331,7 @@ impl<'a> P<'a> {
         }
     }
 
-    /// i aponta para '{'; devolve o índice após o '}' correspondente.
+    /// i points at '{'; returns the index after the matching '}'.
     pub fn match_brace(&self, i: usize, lim: usize) -> Option<usize> {
         let b = self.b;
         let mut d = 0usize;
@@ -358,7 +358,7 @@ impl<'a> P<'a> {
         None
     }
 
-    /// i aponta para '['; não cruza linha em branco.
+    /// i points at '['; does not cross a blank line.
     fn match_bracket(&self, i: usize, lim: usize) -> Option<usize> {
         let b = self.b;
         let mut d = 0i32;
@@ -385,7 +385,7 @@ impl<'a> P<'a> {
         None
     }
 
-    /// q aponta para `\begin{name}`; devolve índice após `\end{name}`.
+    /// q points at `\begin{name}`; returns the index after `\end{name}`.
     fn env_end(&self, q: usize, lim: usize) -> Option<usize> {
         let ne = self.s[q + 7..lim].find('}')? + q + 7;
         let name = &self.s[q + 7..ne];
@@ -414,7 +414,7 @@ impl<'a> P<'a> {
         None
     }
 
-    /// Lê argumentos [..] e {..} imediatamente adjacentes.
+    /// Reads immediately adjacent [..] and {..} arguments.
     fn read_args(&self, mut j: usize, lim: usize) -> (Vec<(bool, usize, usize)>, usize) {
         let mut args = vec![];
         while j < lim && args.len() < 9 {
@@ -455,7 +455,7 @@ impl<'a> P<'a> {
         }
     }
 
-    /// Algo em j (início de linha) que começa um novo bloco?
+    /// Does something at j (start of a line) begin a new block?
     fn structural_at(&self, j: usize) -> bool {
         let j = self.skip_sp(j);
         if j >= self.b.len() {
@@ -482,7 +482,7 @@ impl<'a> P<'a> {
         self.s[i..lim].find(pat).map(|k| i + k)
     }
 
-    /// `$...$` sem cruzar linha em branco.
+    /// `$...$` without crossing a blank line.
     fn find_dollar(&self, i: usize, lim: usize) -> Option<usize> {
         let b = self.b;
         let mut j = i;
@@ -784,7 +784,7 @@ impl<'a> P<'a> {
     }
 }
 
-/// Analisa um fragmento isolado (célula de tabela, título de caixa).
+/// Parses a standalone fragment (table cell, box title).
 pub fn parse_fragment(s: &str) -> Vec<Inline> {
     P::new(s).inl(0, s.len(), Mode::Inner, false).0
 }
@@ -971,7 +971,7 @@ pub fn parse(s: &str) -> Vec<Block> {
                     k += 1;
                 }
                 if name == "def" || name == "let" {
-                    // \def\nome#1#2{...}
+                    // \def\name#1#2{...}
                     if let Some(m) = p.cmd_name(k) {
                         k += 1 + m.len();
                     }
@@ -1012,7 +1012,7 @@ pub fn parse(s: &str) -> Vec<Block> {
     for (k, blk) in out.iter_mut().enumerate() {
         blk.id = k;
         if blk.is_text() {
-            // Garantia de fidelidade: o modelo tem que reproduzir o fonte.
+            // Fidelity guarantee: the model must reproduce the source.
             let back = format!("{}{}{}", blk.pre, serialize(&blk.inl, "", None).0, blk.post);
             if back != blk.src {
                 blk.locked = true;
@@ -1033,7 +1033,7 @@ pub fn parse(s: &str) -> Vec<Block> {
     out
 }
 
-// ------------------------------------------------------------- tabelas
+// -------------------------------------------------------------- tables
 
 fn parse_table(src: &str) -> Option<Vec<Vec<Cell>>> {
     let a = src.find("\\begin{tabular")?;
@@ -1137,7 +1137,7 @@ fn parse_table(src: &str) -> Option<Vec<Vec<Cell>>> {
     if out.is_empty() { None } else { Some(out) }
 }
 
-// --------------------------------------------------------- serialização
+// --------------------------------------------------------- serialization
 
 pub fn escape(c: char) -> String {
     match c {
@@ -1170,9 +1170,9 @@ struct Ser<'a> {
     par: &'a str,
     caret: Option<usize>,
     pos: Option<Vec<usize>>,
-    open: Vec<String>, // aberturas ativas (para partir \textbf{} num Enter)
+    open: Vec<String>, // active openings (to split \textbf{} on Enter)
     in_macro: usize,
-    skip_ws: bool, // depois de um Enter, descarta o espaço que sobrou
+    skip_ws: bool, // after an Enter, drop the leftover space
 }
 
 impl<'a> Ser<'a> {
@@ -1264,21 +1264,21 @@ impl<'a> Ser<'a> {
     }
 }
 
-/// Serializa o modelo. Devolve (fonte, posição do cursor).
+/// Serializes the model. Returns (source, caret position).
 pub fn serialize(nodes: &[Inline], par: &str, _x: Option<()>) -> (String, Option<usize>) {
     let mut s = Ser { out: String::new(), par, caret: None, pos: None, open: vec![], in_macro: 0, skip_ws: false };
     s.run(nodes);
     (s.out, s.caret)
 }
 
-/// Posição (no fonte do conteúdo) de cada caractere exibido.
+/// Position (in the content source) of each displayed character.
 pub fn char_positions(nodes: &[Inline]) -> Vec<usize> {
     let mut s = Ser { out: String::new(), par: "", caret: None, pos: Some(vec![]), open: vec![], in_macro: 0, skip_ws: false };
     s.run(nodes);
     s.pos.unwrap()
 }
 
-// -------------------------------------------- reaproveitamento de fonte
+// ---------------------------------------------------------- source reuse
 
 fn flat_old(nodes: &[Inline], out: &mut Vec<(char, String)>) {
     for n in nodes {
@@ -1343,9 +1343,9 @@ fn assign(nodes: &mut [Inline], segs: &mut std::vec::IntoIter<String>) {
     }
 }
 
-/// Para cada caractere novo, escolhe o fonte: reaproveita o do caractere
-/// antigo correspondente (prefixo, sufixo e LCS do miolo); o resto é
-/// escapado. Ex.: um "\n" no meio do parágrafo continua "\n" se não mudou.
+/// For each new character, picks its source: reuses that of the matching old
+/// character (prefix, suffix and LCS of the middle); the rest is escaped.
+/// E.g. a "\n" in the middle of a paragraph stays "\n" if it did not change.
 fn align(old: &[(char, String)], new: &[char]) -> Vec<String> {
     let (ol, nl) = (old.len(), new.len());
     let mut p = 0;
@@ -1398,8 +1398,8 @@ fn align(old: &[(char, String)], new: &[char]) -> Vec<String> {
     res
 }
 
-/// Recebe o modelo editado (do navegador) e devolve o novo fonte do
-/// conteúdo do bloco, reaproveitando ao máximo o fonte antigo.
+/// Takes the edited model (from the browser) and returns the block's new
+/// content source, reusing as much of the old source as possible.
 pub fn rebuild(old: &[Inline], new: &mut Vec<Inline>, par: &str) -> (String, Option<usize>) {
     let mut of = vec![];
     flat_old(old, &mut of);
@@ -1419,7 +1419,7 @@ mod tests {
         let cat: String = blocks.iter().map(|b| b.src.as_str()).collect();
         assert_eq!(cat, s);
         for b in &blocks {
-            assert!(!b.locked, "bloco travado: {:?}", b.src);
+            assert!(!b.locked, "locked block: {:?}", b.src);
         }
     }
 

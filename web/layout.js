@@ -1,25 +1,25 @@
 'use strict';
-// Diagramação: cada bloco (parágrafo, caixa, lista, imagem, linha de colunas)
-// ganha uma alça ⠿ para arrastar e um menu. Soltar no meio da borda direita
-// ou esquerda de um bloco põe os dois lado a lado (colunas).
+// Layout: each block (paragraph, box, list, image, row of columns) gets a
+// ⠿ handle for dragging and a menu. Dropping on the middle of a block's right
+// or left edge puts the two side by side (columns).
 
 const LY = { hover: null, drag: null, grip: null, ind: null, ghost: null, menu: null, imgh: null, imgTarget: null };
 
 const isContainer = e => e && (e.id === 'page' || e.classList.contains('env-b') || e.classList.contains('list'));
 const SKIP = NOT_UNIT;
 
-// bloco "movível" mais interno que contém o nó
+// innermost "movable" block containing the node
 function unitOf(node) {
   let e = node && node.nodeType === 3 ? node.parentElement : node;
   if (e && e.closest && e.closest('.pgx, .pband')) return null;
-  // figura flutuante desenhada onde o PDF a pôs: ela é o bloco
+  // floating figure drawn where the PDF put it: it is the block
   const slot = e && e.closest && e.closest('#page .fslot');
   if (slot) return slot.firstElementChild;
   while (e && e.id !== 'page') {
     const p = e.parentElement;
     if (isContainer(p) && !SKIP.some(c => e.classList.contains(c))) return liftDecl(e);
     if (p && p.classList.contains('row') && isContainer(p.parentElement)) {
-      // dentro de uma linha de colunas, a coluna não é movível sozinha; a linha é
+      // inside a row of columns, a column isn't movable on its own; the row is
       return liftDecl(p);
     }
     e = p;
@@ -29,7 +29,7 @@ function unitOf(node) {
 
 const unitsIn = body => [...body.children].filter(c => !SKIP.some(k => c.classList.contains(k)));
 
-// um bloco dentro de \begin{small}...\end{small} (sozinho) é o envoltório inteiro
+// a block alone inside \begin{small}...\end{small} is the whole wrapper
 function liftDecl(u) {
   for (let g = 0; u && g < 6; g++) {
     const body = u.parentElement;
@@ -40,7 +40,7 @@ function liftDecl(u) {
   return u;
 }
 
-// camadas de letra/alinhamento de um bloco: ['centering', 'small']
+// font/alignment layers of a block: ['centering', 'small']
 function declsOf(u) {
   const out = [];
   let w = u;
@@ -54,7 +54,7 @@ function declsOf(u) {
 
 function blockById(id) { return S.blocks[+id]; }
 
-// faixa de bytes [s, e) do bloco no fonte
+// byte range [s, e) of the block in the source
 function unitRange(u) {
   if (u.classList.contains('row')) {
     const cols = [...u.children].filter(c => c.dataset.begin != null);
@@ -77,7 +77,7 @@ const isItem = u => u.classList.contains('item');
 const colOf = u => { const b = u.parentElement; return b && b.classList.contains('env-b') && b.parentElement.classList.contains('col') && b.parentElement.parentElement.classList.contains('row') ? b.parentElement : null; };
 const rowRangeOf = col => unitRange(col.parentElement);
 
-// o bloco de dentro das camadas de letra/alinhamento
+// the block inside the font/alignment layers
 function coreOf(u) {
   let w = u;
   while (w && w.classList.contains('decl')) {
@@ -98,7 +98,7 @@ function imageMacro(u) {
 // ---------------------------------------------------------- singletons
 function setupSingletons() {
   LY.grip = el('div', 'grip', '⠿');
-  LY.grip.title = 'Arraste para mover · clique para o menu';
+  LY.grip.title = 'Drag to move · click for the menu';
   LY.grip.hidden = true;
   LY.ind = el('div', 'drop-ind');
   LY.ind.hidden = true;
@@ -107,7 +107,7 @@ function setupSingletons() {
   LY.menu = el('div', 'umenu');
   LY.menu.hidden = true;
   LY.imgh = el('div', 'img-handle');
-  LY.imgh.title = 'Arraste para mudar a largura da imagem';
+  LY.imgh.title = 'Drag to change the image width';
   LY.imgh.hidden = true;
   LY.meas = el('div', 'measure');
   LY.meas.hidden = true;
@@ -121,13 +121,13 @@ function placeGrip(u) {
   if (!u || LY.drag) { if (!LY.drag) LY.grip.hidden = true; return; }
   const r = u.getBoundingClientRect();
   const pr = $('#page').getBoundingClientRect();
-  // colada à esquerda do bloco (na margem), não no canto da página
+  // right next to the block's left side (in the margin), not at the page corner
   LY.grip.style.left = Math.max(pr.left + 2, r.left - 28) + 'px';
   LY.grip.style.top = (r.top + 2) + 'px';
   LY.grip.hidden = false;
 }
 
-// bloco na mesma altura do ponteiro, quando ele está na margem da página
+// block at the pointer's height, when the pointer is in the page margin
 function unitBeside(e) {
   const page = $('#page');
   const pr = page.getBoundingClientRect();
@@ -144,30 +144,30 @@ function unitBeside(e) {
 function onPageMove(e) {
   if (LY.drag || !$('#modal').hidden) return;
   let u = unitOf(e.target) || unitBeside(e);
-  // a caminho da alça: continua no bloco enquanto o ponteiro estiver na faixa dele
+  // on the way to the handle: stay on the block while the pointer is within its band
   if (!u && LY.hover && document.contains(LY.hover)) {
     const r = LY.hover.getBoundingClientRect();
     if (e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4 && e.clientX >= r.left - 60 && e.clientX <= r.right + 10) u = LY.hover;
   }
   if (u !== LY.hover) { placeGrip(u); if (u) hoverUnit(u); else showMeasure(null); }
-  // imagem: alça de largura no canto
+  // image: width handle in the corner
   const img = e.target.closest && e.target.closest('#page .macro[data-img] .mimg');
   if (img) placeImgHandle(img);
 }
 
 function hoverUnit(u) { paintHover(idsOfUnit(u)); showMeasure(u); }
 
-// tamanho do bloco na página, em cm (como o inspetor do navegador)
+// block size on the page, in cm (like the browser inspector)
 function showMeasure(u) {
   const m = LY.meas;
   if (!m) return;
   if (!u || LY.drag || !document.body.classList.contains('pageview') || !document.contains(u)) { m.hidden = true; return; }
   const r = u.getBoundingClientRect();
-  // as faixas de fim de página dentro do bloco não contam
+  // end-of-page bands inside the block don't count
   let bands = 0;
   u.querySelectorAll('.pband').forEach(b => { bands += b.getBoundingClientRect().height; });
   const k = 2.54 / 72 / PG.px;
-  const f = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
+  const f = v => (Math.round(v * 10) / 10).toFixed(1);
   m.textContent = `${f(r.width * k)} × ${f((r.height - bands) * k)} cm`;
   m.hidden = false;
   const dr = $('#doc').getBoundingClientRect();
@@ -176,7 +176,7 @@ function showMeasure(u) {
   m.style.left = Math.max(dr.left + 4, r.right - m.offsetWidth) + 'px';
 }
 
-// ------------------------------------------------------------- arrastar
+// ------------------------------------------------------------- dragging
 function onGripDown(e) {
   const u = LY.hover;
   if (!u) return;
@@ -209,14 +209,14 @@ function onDragMove(e) {
     commitDirty(false);
     document.body.classList.add('dragging');
     d.u.classList.add('drag-src');
-    LY.ghost.textContent = (d.u.textContent || '').trim().slice(0, 80) || 'bloco';
+    LY.ghost.textContent = (d.u.textContent || '').trim().slice(0, 80) || 'block';
     LY.ghost.hidden = false;
     LY.menu.hidden = true;
   }
   LY.ghost.style.left = (e.clientX + 14) + 'px';
   LY.ghost.style.top = (e.clientY + 10) + 'px';
-  // auto-rolagem perto das bordas
-  // auto-rolagem: quanto mais perto da borda, mais rápido (para levar a outra página)
+  // auto-scroll near the edges
+  // auto-scroll: the closer to the edge, the faster (to carry to another page)
   const doc = $('#doc'), dr = doc.getBoundingClientRect();
   const edge = 70;
   d.lastX = e.clientX; d.lastY = e.clientY;
@@ -239,7 +239,7 @@ function findTarget(x, y, src) {
   const n = document.elementFromPoint(x, y);
   LY.grip.style.pointerEvents = '';
   if (!n || !n.closest || !n.closest('#page')) return null;
-  // espaço em branco no fim de uma página: o bloco vai para lá
+  // blank space at the end of a page: the block goes there
   const band = n.closest('.pband');
   if (band) {
     if (band.classList.contains('pgx')) {
@@ -254,7 +254,7 @@ function findTarget(x, y, src) {
     if (p && p !== src) return validTarget(src, { kind: 'after', t: p, band });
     return null;
   }
-  // coluna vazia: solta dentro dela
+  // empty column: drop inside it
   const body = n.closest('.env-b, .list');
   let t = unitOf(n);
   if (!t && body && !body.querySelector(':scope > :not(.glue):not(.pagemark):not(.comment)')) {
@@ -274,7 +274,7 @@ function validTarget(src, tg) {
   const inList = cont.classList.contains('list');
   if (isItem(src) !== inList && tg.kind !== 'side') return null;
   if (tg.t && tg.t.classList.contains('row') && tg.kind === 'side') {
-    // ao lado de uma linha inteira não faz sentido: vai para antes/depois
+    // beside a whole row makes no sense: goes before/after instead
     return null;
   }
   return tg;
@@ -287,7 +287,7 @@ function showIndicator(tg) {
   ind.className = 'drop-ind';
   const blank = tg.band && tg.band.querySelector('.pb-blank');
   if (blank && blank.offsetHeight > 6) {
-    // destaca o espaço livre inteiro
+    // highlight the whole free space
     const r = blank.getBoundingClientRect();
     ind.classList.add('box');
     Object.assign(ind.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
@@ -343,7 +343,7 @@ function openMenu(u, ev) {
   const img = imageMacro(u);
   if (img) {
     const wrow = el('div', 'mwidths');
-    wrow.append(el('span', 'ml', 'Largura'));
+    wrow.append(el('span', 'ml', 'Width'));
     const cur = parseFloat(img.dataset.w);
     for (const w of [0.3, 0.4, 0.5, 0.6, 0.75, 0.92, 1]) {
       const b = el('button', 'chip' + (Math.abs(cur - w) < 0.005 ? ' on' : ''), Math.round(w * 100) + '%');
@@ -352,33 +352,33 @@ function openMenu(u, ev) {
     }
     m.append(wrow);
     const meta = JSON.parse(img.dataset.meta);
-    if (meta.name === '\\imagem' && S.macros['\\imagemH']) add('Fixar aqui (sem flutuar)', () => setImageMacro(img, '\\imagemH'));
-    if (meta.name === '\\imagemH' && S.macros['\\imagem'] && !u.closest('.env-b')) add('Deixar flutuar (o LaTeX escolhe o lugar)', () => setImageMacro(img, '\\imagem'));
+    if (meta.name === '\\imagem' && S.macros['\\imagemH']) add('Pin here (no float)', () => setImageMacro(img, '\\imagemH'));
+    if (meta.name === '\\imagemH' && S.macros['\\imagem'] && !u.closest('.env-b')) add('Let it float (LaTeX picks the place)', () => setImageMacro(img, '\\imagem'));
     sep();
   }
-  if (prev) add('Mover para cima', () => op('move', { s: r.s, e: r.e, to: unitRange(prev).s }));
-  if (next) add('Mover para baixo', () => op('move', { s: r.s, e: r.e, to: unitRange(next).e }));
+  if (prev) add('Move up', () => op('move', { s: r.s, e: r.e, to: unitRange(prev).s }));
+  if (next) add('Move down', () => op('move', { s: r.s, e: r.e, to: unitRange(next).e }));
   const col = colOf(u);
   const row = u.classList.contains('row') ? u : col && col.parentElement;
   if (next && !isItem(u) && !row && !next.classList.contains('row') && !isItem(next)) {
-    add('Lado a lado com o próximo', () => op('side', { s: unitRange(next).s, e: unitRange(next).e, ts: r.s, te: r.e, right: true }));
+    add('Side by side with the next', () => op('side', { s: unitRange(next).s, e: unitRange(next).e, ts: r.s, te: r.e, right: true }));
   }
   if (row) {
     sep();
     const rr = { get s() { return unitRange(row).s; }, get e() { return unitRange(row).e; } };
-    add('Adicionar coluna', () => op('addcol', { pos: rr.s }));
-    add('Colunas iguais', () => {
+    add('Add column', () => op('addcol', { pos: rr.s }));
+    add('Equal columns', () => {
       const n = row.querySelectorAll(':scope > .col').length;
       const total = 1 - 0.04 * (n - 1);
       op('widths', { pos: rr.s, widths: Array(n).fill(Math.floor(total / n * 100) / 100) });
     });
-    add('Desfazer colunas', () => op('unrow', { pos: rr.s }));
+    add('Undo columns', () => op('unrow', { pos: rr.s }));
   }
   sep();
-  add('Quebra de página antes', () => op('pagebreak', { pos: r.s, cmd: 'newpage' }));
-  add('Duplicar', () => op('dupunit', { s: r.s, e: r.e }));
-  add('Editar código', () => editUnitSource(u));
-  add('Excluir', () => { if (confirm('Excluir este bloco?')) op('delunit', { s: r.s, e: r.e }); }, 'danger');
+  add('Page break before', () => op('pagebreak', { pos: r.s, cmd: 'newpage' }));
+  add('Duplicate', () => op('dupunit', { s: r.s, e: r.e }));
+  add('Edit code', () => editUnitSource(u));
+  add('Delete', () => { if (confirm('Delete this block?')) op('delunit', { s: r.s, e: r.e }); }, 'danger');
   m.hidden = false;
   const x = Math.min(ev.clientX + 6, innerWidth - 250), y = Math.min(ev.clientY, innerHeight - m.offsetHeight - 8);
   m.style.left = x + 'px';
@@ -395,17 +395,17 @@ function editUnitSource(u) {
   const r = unitRange(u);
   const src = S.blocks.map(b => b.src).join('');
   modal({
-    title: 'Código do bloco',
+    title: 'Block code',
     src: src.slice(r.s, r.e).replace(/\n$/, ''),
     onOk: v => op('replace', { s: r.s, e: r.e, text: v }),
   });
 }
 
-// ------------------------------------------------------------- imagens
+// ------------------------------------------------------------- images
 async function ensureWidthOption(name) {
   const M = S.macros[name];
   if (!M || M.opt) return true;
-  if (!confirm(`Para cada imagem ter a sua largura, o \\${name.slice(1)} precisa aceitar a largura como argumento opcional.\n\nO editor vai mudar a definição em ${M.file} (as imagens que já existem continuam com ${Math.round(M.default * 100)}%). Dá para desfazer.`)) return false;
+  if (!confirm(`For each image to have its own width, \\${name.slice(1)} must accept the width as an optional argument.\n\nThe editor will change the definition in ${M.file} (existing images keep ${Math.round(M.default * 100)}%). This can be undone.`)) return false;
   await commitDirty(false);
   await chain;
   const r = await api('imgopt', { path: S.path, name });
@@ -416,7 +416,7 @@ async function ensureWidthOption(name) {
     S.macros = r2.macros;
   }
   refreshDirtyFiles();
-  toast(`${r.file} alterado: \\imagem agora aceita largura. Salve para gravar.`);
+  toast(`${r.file} changed: \\imagem now accepts a width. Save to write it.`);
   return true;
 }
 
@@ -424,7 +424,7 @@ async function setImageWidth(mac, w) {
   const meta = JSON.parse(mac.dataset.meta);
   if (!(await ensureWidthOption(meta.name))) return;
   w = Math.round(Math.max(0.1, Math.min(1, w)) * 100) / 100;
-  // os nós do DOM podem ter sido redesenhados: reencontra pelo bloco
+  // the DOM nodes may have been redrawn: find it again through the block
   const blk = mac.closest('.blk');
   const id = blk && blk.dataset.id;
   const live = id != null ? $(`#page .blk[data-id="${id}"] > .macro[data-img]`) : mac;
@@ -462,7 +462,7 @@ function onImgDown(e) {
   LY.imgh.setPointerCapture(e.pointerId);
   let w = parseFloat(mac.dataset.w) || 1;
   const move = ev => {
-    // largura relativa à coluna de texto (centralizada)
+    // width relative to the text column (centered)
     const half = Math.abs(ev.clientX - (box.left + box.width / 2));
     w = Math.max(0.1, Math.min(1, (half * 2) / box.width));
     w = Math.round(w * 50) / 50;
@@ -480,13 +480,13 @@ function onImgDown(e) {
   LY.imgh.addEventListener('pointerup', up);
 }
 
-// ------------------------------------------------- largura das colunas
+// ------------------------------------------------- column widths
 function addColumnHandles() {
   for (const row of document.querySelectorAll('#page .row')) {
     const cols = [...row.querySelectorAll(':scope > .col')];
     cols.slice(0, -1).forEach((c, i) => {
       const h = el('div', 'col-handle');
-      h.title = 'Arraste para mudar a largura das colunas';
+      h.title = 'Drag to change the column widths';
       h.contentEditable = 'false';
       c.append(h);
       h.addEventListener('pointerdown', ev => startColResize(ev, row, cols, i));
@@ -524,12 +524,12 @@ function startColResize(e, row, cols, i) {
   h.addEventListener('pointerup', up);
 }
 
-// ---------------------------------------------- seleção e propriedades
-// O bloco selecionado (clique, alça ⠿ ou cursor no texto) aparece na barra
-// de propriedades: letra, alinhamento, largura, espaços, posição, colunas.
+// ---------------------------------------------- selection and properties
+// The selected block (click, ⠿ handle or caret in the text) shows up in the
+// properties bar: font, alignment, width, spacing, position, columns.
 
 const SIZE_ORDER = ['tiny', 'scriptsize', 'footnotesize', 'small', 'normalsize', 'large', 'Large', 'LARGE'];
-const ALIGN_ORDER = [['raggedright', 'À esquerda'], ['centering', 'Centralizado'], ['raggedleft', 'À direita'], ['justify', 'Justificado (normal)']];
+const ALIGN_ORDER = [['raggedright', 'Left'], ['centering', 'Centered'], ['raggedleft', 'Right'], ['justify', 'Justified (normal)']];
 const ICON = {
   raggedright: 'M2 3h12M2 6.5h8M2 10h12M2 13.5h7',
   centering: 'M2 3h12M4 6.5h8M2 10h12M4.5 13.5h7',
@@ -548,7 +548,7 @@ function select(u) {
   paintProps();
 }
 
-// depois de redesenhar: o mesmo bloco (pela posição no fonte)
+// after redrawing: the same block (by its position in the source)
 function reselect() {
   if (LY.sel && document.contains(LY.sel)) { paintProps(); return; }
   LY.sel = null;
@@ -563,16 +563,16 @@ function reselect() {
 
 function unitInfo(u) {
   const c = coreOf(u);
-  if (u.classList.contains('row')) return `Colunas (${u.querySelectorAll(':scope > .col').length})`;
-  if (c.classList.contains('vsp')) return 'Espaço vertical';
-  if (imageMacro(u)) return 'Imagem';
-  if (c.classList.contains('list')) return 'Lista';
-  if (c.classList.contains('env')) { const st = S.styles[c.dataset.env] || {}; return 'Caixa: ' + (st.title || pretty(c.dataset.env)); }
-  if (c.classList.contains('heading')) return 'Título';
-  if (c.classList.contains('item')) return 'Item de lista';
-  if (c.classList.contains('raw')) { const b = S.blocks[+c.dataset.id]; return b && b.table ? 'Tabela' : b && b.env ? 'Ambiente ' + b.env : 'Código'; }
-  if (c.classList.contains('cmd')) return 'Comando';
-  return 'Parágrafo';
+  if (u.classList.contains('row')) return `Columns (${u.querySelectorAll(':scope > .col').length})`;
+  if (c.classList.contains('vsp')) return 'Vertical space';
+  if (imageMacro(u)) return 'Image';
+  if (c.classList.contains('list')) return 'List';
+  if (c.classList.contains('env')) { const st = S.styles[c.dataset.env] || {}; return 'Box: ' + (st.title || pretty(c.dataset.env)); }
+  if (c.classList.contains('heading')) return 'Heading';
+  if (c.classList.contains('item')) return 'List item';
+  if (c.classList.contains('raw')) { const b = S.blocks[+c.dataset.id]; return b && b.table ? 'Table' : b && b.env ? 'Environment ' + b.env : 'Code'; }
+  if (c.classList.contains('cmd')) return 'Command';
+  return 'Paragraph';
 }
 
 function pagesOf(u) {
@@ -580,15 +580,15 @@ function pagesOf(u) {
   return rs.length ? [rs[0][0], rs[rs.length - 1][0]] : null;
 }
 
-// espaço vertical logo antes/depois do bloco
+// vertical space right before/after the block
 function spacerNear(u, dir) {
   let s = dir < 0 ? u.previousElementSibling : u.nextElementSibling;
   while (s && ['pband', 'glue', 'comment', 'pv-top'].some(c => s.classList.contains(c))) s = dir < 0 ? s.previousElementSibling : s.nextElementSibling;
   return s && s.classList.contains('vsp') ? s : null;
 }
 
-// leva o bloco para depois do primeiro bloco da página seguinte (ou para
-// antes do último da anterior), no mesmo nível
+// move the block after the first block of the next page (or before the
+// last one of the previous page), at the same level
 function toPage(u, dir) {
   const pg = pagesOf(u);
   if (!pg) return;
@@ -598,7 +598,7 @@ function toPage(u, dir) {
     if (p && (dir > 0 ? p[0] > pg[0] : p[1] < pg[0])) break;
     s = siblingUnit(s, dir);
   }
-  if (!s) { toast(dir > 0 ? 'Não há bloco na página seguinte neste nível.' : 'Não há bloco na página anterior neste nível.'); return; }
+  if (!s) { toast(dir > 0 ? 'No block on the next page at this level.' : 'No block on the previous page at this level.'); return; }
   const r = unitRange(u), t = unitRange(s);
   op('move', { s: r.s, e: r.e, to: dir > 0 ? t.e : t.s });
 }
@@ -606,11 +606,11 @@ function toPage(u, dir) {
 function paintProps() {
   const bar = $('#props');
   if (!bar) return;
-  if (bar.contains(document.activeElement) && document.activeElement.type === 'range') return; // arrastando um controle
+  if (bar.contains(document.activeElement) && document.activeElement.type === 'range') return; // dragging a control
   bar.textContent = '';
   const u = LY.sel && document.contains(LY.sel) ? LY.sel : null;
   if (!u) {
-    bar.append(el('span', 'pp-hint', 'Clique num bloco (ou na alça ⠿ à esquerda dele) para mudar a diagramação: letra, largura, espaços, colunas, página. Arraste a alça para mover o bloco, inclusive para o espaço livre no fim de uma página.'));
+    bar.append(el('span', 'pp-hint', 'Click a block (or the ⠿ handle on its left) to change its layout: font, width, spacing, columns, page. Drag the handle to move the block, including into the free space at the end of a page.'));
     return;
   }
   const r = unitRange(u);
@@ -621,7 +621,7 @@ function paintProps() {
   const col = u.classList.contains('row') ? null : colOf(u);
   const row = u.classList.contains('row') ? u : col && col.parentElement;
   const item = isItem(c);
-  // imagem sozinha numa coluna (alinhada à esquerda ou à direita)
+  // image alone in a column (aligned left or right)
   const cols1 = row === u ? row.querySelectorAll(':scope > .col') : [];
   const one = cols1.length === 1 ? unitsIn(cols1[0].querySelector(':scope > .env-b')) : null;
   const rimg = one && one.length === 1 ? imageMacro(one[0]) : null;
@@ -648,45 +648,45 @@ function paintProps() {
   head.append(el('b', '', unitInfo(u)));
   const pg = pagesOf(u);
   const fl = c.classList.contains('floatp') || u.classList.contains('floatp');
-  if (pg) head.append(el('span', 'pp-page', fl ? `flutua · pág. ${pg[0]}` : pg[0] === pg[1] ? `pág. ${pg[0]}` : `págs. ${pg[0]}–${pg[1]}`));
-  if (PG.layout && PG.layout.stale) head.append(el('span', 'pp-stale', 'recompilando…'));
+  if (pg) head.append(el('span', 'pp-page', fl ? `floats · p. ${pg[0]}` : pg[0] === pg[1] ? `p. ${pg[0]}` : `pp. ${pg[0]}–${pg[1]}`));
+  if (PG.layout && PG.layout.stale) head.append(el('span', 'pp-stale', 'compiling…'));
 
   if (c.classList.contains('vsp')) {
-    const g = group('Altura');
+    const g = group('Height');
     const l = +c.dataset.lines;
-    btn(g, '−', 'Diminuir ¼ de linha', () => setSpacer(c, l - 0.25));
+    btn(g, '−', 'Decrease by ¼ line', () => setSpacer(c, l - 0.25));
     g.append(el('span', 'pp-v', linesLabel(l)));
-    btn(g, '+', 'Aumentar ¼ de linha', () => setSpacer(c, l + 0.25));
+    btn(g, '+', 'Increase by ¼ line', () => setSpacer(c, l + 0.25));
   } else if (!img && !rimg) {
-    // letra
+    // font
     const ds = declsOf(u);
     const size = ds.find(x => DECL_SIZE[x]) || 'normalsize';
     const k = SIZE_ORDER.indexOf(size);
     const fs = geom().fs;
     const setSize = v => op('decl', { ...R(), kind: 'size', value: v });
-    const g = group('Letra');
-    btn(g, 'A−', 'Letra menor neste bloco', () => setSize(SIZE_ORDER[k - 1])).disabled = k <= 0;
+    const g = group('Font');
+    btn(g, 'A−', 'Smaller font in this block', () => setSize(SIZE_ORDER[k - 1])).disabled = k <= 0;
     const sel = el('select', 'pp-sel');
     for (const z of SIZE_ORDER) {
-      const o = el('option', '', `${(Math.round(DECL_SIZE[z] * fs * 10) / 10).toString().replace('.', ',')} pt${z === 'normalsize' ? ' (normal)' : ''}`);
+      const o = el('option', '', `${(Math.round(DECL_SIZE[z] * fs * 10) / 10).toString()} pt${z === 'normalsize' ? ' (normal)' : ''}`);
       o.value = z;
       if (z === size) o.selected = true;
       sel.append(o);
     }
-    sel.title = 'Tamanho da letra do bloco inteiro (\\begin{small}...)';
+    sel.title = 'Font size of the whole block (\\begin{small}...)';
     sel.onchange = () => flushThen(() => setSize(sel.value));
     g.append(sel);
-    btn(g, 'A+', 'Letra maior neste bloco', () => setSize(SIZE_ORDER[k + 1])).disabled = k >= SIZE_ORDER.length - 1;
-    // alinhamento
+    btn(g, 'A+', 'Larger font in this block', () => setSize(SIZE_ORDER[k + 1])).disabled = k >= SIZE_ORDER.length - 1;
+    // alignment
     const al = ds.find(x => DECL_ALIGN[x]) || 'justify';
-    const ga = group('Alinhar');
+    const ga = group('Align');
     for (const [v, t] of ALIGN_ORDER) btn(ga, '', t, () => op('decl', { ...R(), kind: 'align', value: v }), al === v).innerHTML = svgIcon(ICON[v]);
   }
 
-  // imagem à esquerda, ao centro ou à direita
+  // image on the left, center or right
   const anyImg = img || rimg;
   if (anyImg) {
-    const ga = group('Imagem');
+    const ga = group('Image');
     const cur = rimg ? (row.dataset.align === 'right' ? 'right' : 'left') : 'center';
     const meta = JSON.parse(anyImg.dataset.meta);
     const M = S.macros || {};
@@ -695,77 +695,77 @@ function paintProps() {
       if (!(await ensureWidthOption(meta.name))) return;
       op('imgalign', { ...R(), side, name: meta.name, fixed, default: (M[meta.name] || {}).default || 0.92 });
     };
-    for (const [v, t, ic] of [['left', 'Imagem à esquerda', 'raggedright'], ['center', 'Imagem centralizada', 'centering'], ['right', 'Imagem à direita', 'raggedleft']]) {
+    for (const [v, t, ic] of [['left', 'Image on the left', 'raggedright'], ['center', 'Image centered', 'centering'], ['right', 'Image on the right', 'raggedleft']]) {
       btn(ga, '', t, () => place(v), cur === v).innerHTML = svgIcon(ICON[ic]);
     }
   }
 
-  // largura
+  // width
   if (img) {
-    const g = group('Largura');
+    const g = group('Width');
     const pic = img.querySelector('.mimg');
     slider(g, Math.round(parseFloat(img.dataset.w) * 100), 10, 100, v => { if (pic) pic.style.width = v + '%'; }, v => setImageWidth(img, v / 100));
     const meta = JSON.parse(img.dataset.meta);
     const M = S.macros || {};
-    if (meta.name === '\\imagem' && M['\\imagemH']) btn(g, 'Fixar aqui', 'A imagem fica exatamente neste lugar (\\imagemH)', () => setImageMacro(img, '\\imagemH'));
-    if (meta.name === '\\imagemH' && M['\\imagem'] && !u.closest('.env-b')) btn(g, 'Deixar flutuar', 'O LaTeX escolhe o lugar da imagem (\\imagem)', () => setImageMacro(img, '\\imagem'));
+    if (meta.name === '\\imagem' && M['\\imagemH']) btn(g, 'Pin here', 'The image stays exactly in this place (\\imagemH)', () => setImageMacro(img, '\\imagemH'));
+    if (meta.name === '\\imagemH' && M['\\imagem'] && !u.closest('.env-b')) btn(g, 'Let it float', 'LaTeX picks the place of the image (\\imagem)', () => setImageMacro(img, '\\imagem'));
   } else if (row && row === u && row.querySelectorAll(':scope > .col').length === 1) {
-    const g = group('Largura');
+    const g = group('Width');
     const cc = row.querySelector(':scope > .col');
     slider(g, Math.round(parseFloat(cc.dataset.width) * 100), 20, 100, v => { cc.style.flex = `0 0 ${v}%`; }, v => op('blockwidth', { ...R(), w: v / 100 }));
   } else if (!row && !item && !c.classList.contains('vsp') && !c.classList.contains('heading')) {
-    const g = group('Largura');
+    const g = group('Width');
     slider(g, 100, 20, 100, v => { u.style.width = v + '%'; }, v => op('blockwidth', { ...R(), w: v / 100 }));
   }
 
-  // espaços antes e depois
+  // space before and after
   if (!c.classList.contains('vsp')) {
-    const gs = group('Espaço');
-    for (const [side, dir, label] of [['before', -1, 'antes'], ['after', 1, 'depois']]) {
+    const gs = group('Space');
+    for (const [side, dir, label] of [['before', -1, 'before'], ['after', 1, 'after']]) {
       const v = spacerNear(u, dir);
       const cur = v ? +v.dataset.lines : 0;
       gs.append(el('span', 'pp-sub', label));
-      btn(gs, '−', `Menos espaço ${label} (½ linha; negativo aperta)`, () => op('vspace', { ...R(), side, lines: Math.max(-3, cur - 0.5) }));
-      gs.append(el('span', 'pp-v', cur ? (cur > 0 ? '+' : '') + (Math.round(cur * 100) / 100 + '').replace('.', ',') : '0'));
-      btn(gs, '+', `Mais espaço ${label} (½ linha)`, () => op('vspace', { ...R(), side, lines: cur + 0.5 }));
+      btn(gs, '−', `Less space ${label} (½ line; negative tightens)`, () => op('vspace', { ...R(), side, lines: Math.max(-3, cur - 0.5) }));
+      gs.append(el('span', 'pp-v', cur ? (cur > 0 ? '+' : '') + (Math.round(cur * 100) / 100 + '') : '0'));
+      btn(gs, '+', `More space ${label} (½ line)`, () => op('vspace', { ...R(), side, lines: cur + 0.5 }));
     }
   }
 
-  // posição
-  const gp = group('Posição');
-  btn(gp, '↑', 'Subir um bloco (Alt+↑)', () => op('move', { ...R(), to: unitRange(prev).s })).disabled = !prev;
-  btn(gp, '↓', 'Descer um bloco (Alt+↓)', () => op('move', { ...R(), to: unitRange(next).e })).disabled = !next;
-  btn(gp, '◂ pág.', 'Levar para a página anterior', () => toPage(u, -1)).disabled = !pg || fl;
-  btn(gp, 'pág. ▸', 'Levar para a próxima página', () => toPage(u, 1)).disabled = !pg || fl;
-  btn(gp, 'Nova página antes', 'Começa uma página nova antes deste bloco (\\newpage)', () => op('pagebreak', { pos: R().s, cmd: 'newpage' }));
+  // position
+  const gp = group('Position');
+  btn(gp, '↑', 'Move up one block (Alt+↑)', () => op('move', { ...R(), to: unitRange(prev).s })).disabled = !prev;
+  btn(gp, '↓', 'Move down one block (Alt+↓)', () => op('move', { ...R(), to: unitRange(next).e })).disabled = !next;
+  btn(gp, '◂ p.', 'Move to the previous page', () => toPage(u, -1)).disabled = !pg || fl;
+  btn(gp, 'p. ▸', 'Move to the next page', () => toPage(u, 1)).disabled = !pg || fl;
+  btn(gp, 'New page before', 'Starts a new page before this block (\\newpage)', () => op('pagebreak', { pos: R().s, cmd: 'newpage' }));
 
-  // colunas
-  const gc = group('Colunas');
+  // columns
+  const gc = group('Columns');
   if (row) {
     const rr = { get s() { return unitRange(row).s; }, get e() { return unitRange(row).e; } };
     const n = row.querySelectorAll(':scope > .col').length;
-    if (n === 2) btn(gc, '⇄ Trocar lados', 'Inverte as colunas (ex.: texto à esquerda, imagem à direita)', () => op('swapcols', { pos: rr.s }));
-    btn(gc, '+ Coluna', 'Adiciona uma coluna nesta linha', () => op('addcol', { pos: rr.s }));
-    if (n > 1) btn(gc, 'Iguais', 'Colunas da mesma largura', () => {
+    if (n === 2) btn(gc, '⇄ Swap sides', 'Swaps the columns (e.g. text on the left, image on the right)', () => op('swapcols', { pos: rr.s }));
+    btn(gc, '+ Column', 'Adds a column to this row', () => op('addcol', { pos: rr.s }));
+    if (n > 1) btn(gc, 'Equal', 'Columns of the same width', () => {
       const total = 1 - 0.04 * (n - 1);
       op('widths', { pos: rr.s, widths: Array(n).fill(Math.floor(total / n * 100) / 100) });
     });
-    if (col) btn(gc, 'Tirar da coluna', 'Põe este bloco embaixo das colunas', () => op('move', { ...R(), to: rr.e }));
-    btn(gc, 'Desfazer colunas', 'Os blocos voltam a ficar um embaixo do outro', () => op('unrow', { pos: rr.s }));
+    if (col) btn(gc, 'Take out of column', 'Puts this block below the columns', () => op('move', { ...R(), to: rr.e }));
+    btn(gc, 'Undo columns', 'The blocks go back to being stacked one below the other', () => op('unrow', { pos: rr.s }));
   } else if (!item) {
     const ok = x => x && !isItem(x) && !x.classList.contains('row');
-    if (ok(next)) btn(gc, '▥ Com o próximo', 'Este bloco e o seguinte lado a lado (este à esquerda)', () => op('side', { s: unitRange(next).s, e: unitRange(next).e, ts: R().s, te: R().e, right: true }));
-    if (ok(prev)) btn(gc, '▥ Com o anterior', 'O bloco anterior e este lado a lado (este à direita)', () => op('side', { ...R(), ts: unitRange(prev).s, te: unitRange(prev).e, right: true }));
+    if (ok(next)) btn(gc, '▥ With next', 'This block and the next side by side (this one on the left)', () => op('side', { s: unitRange(next).s, e: unitRange(next).e, ts: R().s, te: R().e, right: true }));
+    if (ok(prev)) btn(gc, '▥ With previous', 'The previous block and this one side by side (this one on the right)', () => op('side', { ...R(), ts: unitRange(prev).s, te: unitRange(prev).e, right: true }));
   }
 
   const gx = group('');
   gx.classList.add('pp-end');
-  btn(gx, 'Duplicar', 'Duplicar o bloco', () => op('dupunit', { ...R() }));
-  btn(gx, 'Código', 'Editar o LaTeX deste bloco', () => editUnitSource(u));
-  btn(gx, 'Excluir', 'Excluir o bloco (Ctrl+Z desfaz)', () => op('delunit', { ...R() })).classList.add('danger');
+  btn(gx, 'Duplicate', 'Duplicate the block', () => op('dupunit', { ...R() }));
+  btn(gx, 'Code', 'Edit the LaTeX of this block', () => editUnitSource(u));
+  btn(gx, 'Delete', 'Delete the block (Ctrl+Z undoes)', () => op('delunit', { ...R() })).classList.add('danger');
 }
 
-// altura de um espaço vertical: arrastar a borda de baixo
+// height of a vertical space: drag the bottom edge
 function onVspDown(e) {
   const h = e.target.closest && e.target.closest('#page .vsp-h');
   if (!h) return;
@@ -803,7 +803,7 @@ function onSelKey(e) {
     });
     return;
   }
-  // bloco sem texto selecionado (imagem, tabela, espaço, caixa): Delete exclui
+  // block selected without text (image, table, space, box): Delete removes it
   const typing = e.target.closest && e.target.closest('[contenteditable="true"], input, textarea, select');
   if (e.key === 'Delete' && !typing) {
     e.preventDefault();
@@ -812,11 +812,11 @@ function onSelKey(e) {
   }
 }
 
-// ------------------------------------------------------------ ganchos
+// ------------------------------------------------------------ hooks
 hooks.render.push(() => { addColumnHandles(); LY.hover = null; if (LY.grip) LY.grip.hidden = true; if (LY.imgh) LY.imgh.hidden = true; reselect(); });
 hooks.op.push(r => {
   let t = r.focus && $(`#page [data-id="${r.focus.id}"]`);
-  // o cursor caiu na "cola" antes de uma linha de colunas: o bloco é o seguinte
+  // the caret landed on the "glue" before a row of columns: the block is the next one
   while (t && !unitOf(t) && t.nextElementSibling) t = t.nextElementSibling;
   const u = t && unitOf(t);
   if (u) select(u);

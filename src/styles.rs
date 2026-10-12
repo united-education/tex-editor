@@ -1,5 +1,5 @@
-//! Lê \definecolor e \newtcolorbox dos .tex vizinhos para pintar as caixas
-//! do editor com as mesmas cores e títulos do PDF.
+//! Reads \definecolor and \newtcolorbox from the neighboring .tex files so the
+//! editor boxes get the same colors and titles as the PDF.
 
 use crate::latex::{flat_text, parse_fragment, P};
 use serde_json::{json, Map, Value};
@@ -102,7 +102,7 @@ fn strip_braces(s: &str) -> &str {
     }
 }
 
-/// Lista de (nome, args) para cada ocorrência de \cmd no texto.
+/// List of (name, args) for each occurrence of \cmd in the text.
 fn find_cmds<'a>(src: &'a str, cmd: &str) -> Vec<Vec<(bool, &'a str)>> {
     let p = P::new(src);
     let pat = format!("\\{}", cmd);
@@ -115,7 +115,7 @@ fn find_cmds<'a>(src: &'a str, cmd: &str) -> Vec<Vec<(bool, &'a str)>> {
         if src[j..].starts_with(|c: char| c.is_ascii_alphabetic()) {
             continue;
         }
-        // reaproveita o leitor de argumentos do parser
+        // reuse the parser's argument reader
         let args = read_args_pub(&p, src, j);
         out.push(args);
     }
@@ -153,7 +153,7 @@ fn read_args_pub<'a>(p: &P, src: &'a str, mut j: usize) -> Vec<(bool, &'a str)> 
 }
 
 pub fn collect(doc: &Path, root: &Path) -> Value {
-    // .tex no diretório do documento e nos ancestrais até a raiz
+    // .tex files in the document's directory and its ancestors up to the root
     let mut dirs = vec![];
     let mut d = doc.parent().map(|p| p.to_path_buf());
     while let Some(x) = d {
@@ -235,7 +235,7 @@ pub fn collect(doc: &Path, root: &Path) -> Value {
                 }
                 "title" => {
                     let t = strip_braces(v);
-                    // \ifstrempty{#1}{}{ — #1} -> some com o argumento
+                    // \ifstrempty{#1}{}{ — #1} -> dropped along with the argument
                     let t = match t.find("\\ifstrempty") {
                         Some(a) => &t[..a],
                         None => t,
@@ -305,7 +305,7 @@ pub fn collect(doc: &Path, root: &Path) -> Value {
     while let Some(k) = text[from..].find("\\titleformat{") {
         let a = from + k + "\\titleformat".len();
         from = a;
-        // argumentos {nome}[forma]{formato}, com quebras de linha entre eles
+        // arguments {name}[shape]{format}, possibly with line breaks between them
         let mut br: Vec<&str> = vec![];
         let mut j = a;
         while br.len() < 2 && j < text.len() {
@@ -348,7 +348,7 @@ pub fn collect(doc: &Path, root: &Path) -> Value {
         out.insert(format!("#{}", name), Value::Object(st));
     }
     // \newcommand{\estrategia}[1]{{\par\noindent\small\colorbox{verdebioclaro}{\bfseries\color{verdebio} Estratégia}\enspace\itshape #1\par}}
-    // vira {"block": true, "small": true, "italic": true, "chip": "Estratégia", "chipbg": ..., "chipfg": ...}
+    // becomes {"block": true, "small": true, "italic": true, "chip": "Estratégia", "chipbg": ..., "chipfg": ...}
     for args in find_cmds(&text, "newcommand") {
         let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
         if br.len() < 2 || br[1].contains("\\includegraphics") || br[1].contains("\\begin{") {
@@ -363,11 +363,11 @@ pub fn collect(doc: &Path, root: &Path) -> Value {
         let mut st = serde_json::Map::new();
         let block = inner.starts_with("\\par") || inner.starts_with("\\vspace") && inner.contains("\\par");
         if !block {
-            continue; // só os que abrem parágrafo próprio mudam o desenho
+            continue; // only commands that open their own paragraph change the rendering
         }
         st.insert("block".into(), json!(true));
         let before_arg = inner.split('#').next().unwrap_or(inner);
-        // \vspace{4pt} antes / depois do texto
+        // \vspace{4pt} before / after the text
         let after_arg = inner.rsplit('#').next().unwrap_or("");
         for (part, key) in [(before_arg, "vbefore"), (after_arg, "vafter")] {
             if inner.contains('#') || key == "vafter" {
@@ -391,7 +391,7 @@ pub fn collect(doc: &Path, root: &Path) -> Value {
         }
         if let Some(k) = inner.find("\\color{") {
             if let Some(e) = inner[k + 7..].find('}') {
-                // cor do texto fora da etiqueta
+                // text color outside the label chip
                 let after_chip = inner.find("\\colorbox").map_or(true, |c| k < c || k > c + 40);
                 if after_chip {
                     if let Some(c) = eval(&inner[k + 7..k + 7 + e], &colors) {
@@ -416,7 +416,7 @@ pub fn collect(doc: &Path, root: &Path) -> Value {
                             }
                         }
                     }
-                    // texto da etiqueta sem comandos
+                    // label text without commands
                     let mut t = String::new();
                     let mut skip_arg = false;
                     let mut chars = label.chars().peekable();
@@ -446,7 +446,7 @@ pub fn collect(doc: &Path, root: &Path) -> Value {
                 }
             }
         } else if !inner.contains('#') {
-            // \resolucao sem argumento e sem etiqueta: nada a desenhar além do parágrafo
+            // \resolucao with no argument and no label: nothing to draw beyond the paragraph
         }
         out.insert(name.to_string(), Value::Object(st));
     }

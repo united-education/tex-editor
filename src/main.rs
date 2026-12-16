@@ -879,7 +879,7 @@ impl App {
                 };
                 let (text, mut map, _) = self.flat_job(&main).map_err(bad)?;
                 // pede ao LaTeX as medidas da página (o editor desenha as páginas com elas)
-                let text = format!("{}{}", build::GEOM_PROBE, text);
+                let text = format!("{}{}{}", build::draft_images(), build::GEOM_PROBE, text);
                 map.lines.insert(0, (build::NO_FILE, 0));
                 let mut snaps = HashMap::new();
                 for f in &map.files {

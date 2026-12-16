@@ -17,9 +17,32 @@ pub struct LineMap {
 
 pub const NO_FILE: u16 = u16::MAX;
 
+/// Nome do arquivo compilado na pasta temporária (o \jobname). Não pode ser
+/// "main": a pasta do projeto entra no caminho de busca, e o TeX, não achando
+/// `main.aux`/`main.out`/`main.toc` na pasta temporária, lia os do projeto,
+/// que são de outro documento (e às vezes de uma compilação interrompida).
+const JOB: &str = "texeditorbuild";
+
+fn job_file(dir: &Path, ext: &str) -> PathBuf {
+    dir.join(format!("{}.{}", JOB, ext))
+}
+
 /// Primeira linha do arquivo compilado: escreve no .log as medidas da página
 /// (em pt), já com o geometry aplicado.
 pub const GEOM_PROBE: &str = "\\makeatletter\\ifdefined\\AddToHook\\AddToHook{begindocument/end}{\\typeout{TEXEDG \\strip@pt\\textwidth\\space\\strip@pt\\textheight\\space\\f@size\\space\\strip@pt\\dimexpr\\baselineskip\\relax\\space\\strip@pt\\parindent\\space\\strip@pt\\dimexpr\\parskip\\relax}\\typeout{TEXEDM \\strip@pt\\dimexpr1in+\\voffset+\\topmargin+\\headheight+\\headsep\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\oddsidemargin\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\evensidemargin\\relax\\space\\strip@pt\\paperwidth\\space\\strip@pt\\paperheight}}\\fi\\makeatother\n";
+
+/// Vai na mesma linha do GEOM_PROBE: põe as imagens em modo draft (caixa do
+/// mesmo tamanho, sem embutir o arquivo). O editor desenha as imagens a partir
+/// do disco, e o PDF só serve para medir as páginas; embutir centenas de MB de
+/// PNG deixa a compilação lenta e o PDF pesado demais para o pdf.js.
+/// `TEX_EDITOR_FULL_PDF=1` desliga.
+pub fn draft_images() -> &'static str {
+    if std::env::var("TEX_EDITOR_FULL_PDF").map_or(false, |v| v == "1") {
+        ""
+    } else {
+        "\\AtBeginDocument{\\expandafter\\ifx\\csname KV@Gin@draft\\endcsname\\relax\\else\\setkeys{Gin}{draft}\\fi}"
+    }
+}
 
 /// Medidas da página, em pt.
 #[derive(Clone, Copy, Default, serde::Serialize)]
@@ -158,9 +181,34 @@ pub fn tectonic() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
-fn build_dir(main: &str) -> PathBuf {
-    let safe: String = main.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    std::env::temp_dir().join("tex-editor-build").join(safe)
+/// Pasta temporária da compilação. Leva um resumo da pasta do projeto no
+/// nome: `pas1/main.tex` e `pas2/main.tex`, abertos em janelas diferentes,
+/// não podem escrever na mesma pasta.
+fn build_dir(job: &Job) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let safe: String = job.main.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    job.main_dir.hash(&mut h);
+    std::env::temp_dir().join("tex-editor-build").join(format!("{}-{:08x}", safe, h.finish() as u32))
+}
+
+/// Uma compilação interrompida no meio (Ctrl+C no editor, queda de energia)
+/// pode deixar `.aux`/`.out`/`.toc` cortados, e toda compilação seguinte
+/// morre ao ler esses arquivos. A marca fica na pasta enquanto o compilador
+/// roda; se ela ainda estiver lá no começo, os intermediários vão embora.
+fn clean_if_interrupted(dir: &Path) {
+    let mark = dir.join("compilando");
+    if mark.exists() {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.starts_with(&format!("{}.", JOB)) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    }
+    let _ = std::fs::write(&mark, "");
 }
 
 /// Coloca o trabalho na fila do arquivo principal; dispara se estiver livre.
@@ -219,9 +267,10 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
     let Some(tec) = tectonic() else {
         return Err((vec![BuildError { rel: None, line: None, msg: "O tectonic não foi encontrado. Instale com: curl --proto '=https' --tlsv1.2 -fsSL https://drop-sh.fullyjustified.net | sh  (e mova para ~/.local/bin)".into() }], String::new()));
     };
-    let dir = build_dir(&job.main);
+    let dir = build_dir(job);
     let _ = std::fs::create_dir_all(&dir);
-    let tex = dir.join("main.tex");
+    clean_if_interrupted(&dir);
+    let tex = job_file(&dir, "tex");
     if let Err(e) = std::fs::write(&tex, &job.text) {
         return Err((vec![BuildError { rel: None, line: None, msg: e.to_string() }], String::new()));
     }
@@ -231,8 +280,9 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
         .arg(format!("search-path={}", job.main_dir.display()))
         .arg("--outdir")
         .arg(&dir)
-        .arg("main.tex")
+        .arg(format!("{}.tex", JOB))
         .output();
+    let _ = std::fs::remove_file(dir.join("compilando"));
     let out = match out {
         Ok(o) => o,
         Err(e) => return Err((vec![BuildError { rel: None, line: None, msg: format!("Não consegui rodar o tectonic: {}", e) }], String::new())),
@@ -242,7 +292,7 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
     if !out.status.success() {
         return Err((parse_errors(&log, &dir, &job.map), tail(&log)));
     }
-    let pdf_src = dir.join("main.pdf");
+    let pdf_src = job_file(&dir, "pdf");
     let pdf = dir.join(format!("out-{}.pdf", seq));
     // mantém só o PDF atual e o anterior (o navegador pode estar lendo)
     if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -258,7 +308,7 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
     if std::fs::copy(&pdf_src, &pdf).is_err() {
         return Err((vec![BuildError { rel: None, line: None, msg: "A compilação não gerou PDF.".into() }], tail(&log)));
     }
-    let geom = geom_of(&std::fs::read_to_string(dir.join("main.log")).unwrap_or_default()).or_else(|| geom_of(&log));
+    let geom = geom_of(&std::fs::read_to_string(job_file(&dir, "log")).unwrap_or_default()).or_else(|| geom_of(&log));
     // o tamanho do papel vem do LaTeX (o /MediaBox costuma estar comprimido)
     let (page_w, page_h) = match geom {
         Some(g) if g.pw > 0.0 => (g.pw * 72.0 / 72.27, g.ph * 72.0 / 72.27),
@@ -269,9 +319,9 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
         Some(g) => ((g.top - 2.0) * 72.0 / 72.27, (g.top + g.th) * 72.0 / 72.27 + 8.0),
         None => (page_h * 0.075, page_h * 0.925),
     };
-    let (pages, hits, bases) = synctex(&dir.join("main.synctex.gz"), &job.map, cuts).unwrap_or_default();
+    let (pages, hits, bases) = synctex(&job_file(&dir, "synctex.gz"), &job.map, cuts).unwrap_or_default();
     Ok((
-        BuildResult { seq, main: job.main.clone(), pdf, pages, page_w, page_h, hits, bases, snapshots: job.snapshots.clone(), ms: t0.elapsed().as_millis(), geom, labels: aux_labels(&std::fs::read_to_string(dir.join("main.aux")).unwrap_or_default()) },
+        BuildResult { seq, main: job.main.clone(), pdf, pages, page_w, page_h, hits, bases, snapshots: job.snapshots.clone(), ms: t0.elapsed().as_millis(), geom, labels: aux_labels(&std::fs::read_to_string(job_file(&dir, "aux")).unwrap_or_default()) },
         tail(&log),
     ))
 }
@@ -284,7 +334,7 @@ fn tail(s: &str) -> String {
 fn parse_errors(log: &str, dir: &Path, map: &LineMap) -> Vec<BuildError> {
     // o .log do TeX tem "! Mensagem" seguido de "l.123 ..."
     let mut out = vec![];
-    let texlog = std::fs::read_to_string(dir.join("main.log")).unwrap_or_default();
+    let texlog = std::fs::read_to_string(job_file(dir, "log")).unwrap_or_default();
     let lines: Vec<&str> = texlog.lines().collect();
     let mut i = 0;
     while i < lines.len() && out.len() < 20 {
@@ -300,6 +350,8 @@ fn parse_errors(log: &str, dir: &Path, map: &LineMap) -> Vec<BuildError> {
                 Some(&(f, l)) if f != NO_FILE => (map.files.get(f as usize).cloned(), Some(l)),
                 _ => (None, None),
             };
+            // o tectonic repete o "! " e o LaTeX dobra o ponto final ("! ! LaTeX Error: ... not found..")
+            let msg = msg.trim_start_matches("! ").trim_end_matches('.');
             out.push(BuildError { rel, line: sl, msg: msg.to_string() });
         }
         i += 1;
@@ -345,7 +397,7 @@ fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashM
     for l in s.lines() {
         if let Some(r) = l.strip_prefix("Input:") {
             if let Some((tag, p)) = r.split_once(':') {
-                if p.ends_with("main.tex") && main_tag.is_none() {
+                if p.ends_with(&format!("{}.tex", JOB)) && main_tag.is_none() {
                     main_tag = tag.parse::<u32>().ok();
                 }
             }

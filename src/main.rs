@@ -40,7 +40,7 @@ struct Doc {
 }
 
 fn decode(raw: Vec<u8>) -> Result<(String, bool, bool), String> {
-    let mut t = String::from_utf8(raw).map_err(|_| "The file is not UTF-8.".to_string())?;
+    let mut t = String::from_utf8(raw).map_err(|_| "O arquivo não está em UTF-8.".to_string())?;
     let bom = t.starts_with('\u{feff}');
     if bom {
         t.remove(0);
@@ -55,7 +55,7 @@ fn decode(raw: Vec<u8>) -> Result<(String, bool, bool), String> {
 impl Doc {
     fn load(root: &Path, rel: &str) -> Result<Doc, String> {
         let abs = root.join(rel);
-        let raw = std::fs::read(&abs).map_err(|e| format!("Could not open {}: {}", rel, e))?;
+        let raw = std::fs::read(&abs).map_err(|e| format!("Não consegui abrir {}: {}", rel, e))?;
         let (src, crlf, bom) = decode(raw)?;
         let mut d = Doc {
             styles: styles::collect(&abs, root),
@@ -113,7 +113,7 @@ impl Doc {
         self.reparse(root);
     }
 
-    /// Text block and offset (in displayed characters) of the caret.
+    /// Bloco de texto e deslocamento (em caracteres exibidos) do cursor.
     fn focus(&self, c: usize) -> Value {
         for b in &self.blocks {
             if !b.is_text() || b.locked {
@@ -158,16 +158,16 @@ struct App {
 fn safe_rel(rel: &str) -> Result<String, (u16, String)> {
     let p = Path::new(rel);
     if p.is_absolute() || p.components().any(|c| !matches!(c, Component::Normal(_))) {
-        return Err(bad("invalid path"));
+        return Err(bad("caminho inválido"));
     }
     Ok(rel.replace('\\', "/"))
 }
 
 fn s_field<'a>(v: &'a Value, k: &str) -> Result<&'a str, (u16, String)> {
-    v.get(k).and_then(|x| x.as_str()).ok_or_else(|| bad(format!("missing {}", k)))
+    v.get(k).and_then(|x| x.as_str()).ok_or_else(|| bad(format!("faltou {}", k)))
 }
 fn u_field(v: &Value, k: &str) -> Result<usize, (u16, String)> {
-    v.get(k).and_then(|x| x.as_u64()).map(|x| x as usize).ok_or_else(|| bad(format!("missing {}", k)))
+    v.get(k).and_then(|x| x.as_u64()).map(|x| x as usize).ok_or_else(|| bad(format!("faltou {}", k)))
 }
 
 fn leading_ws(s: &str) -> &str {
@@ -198,7 +198,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
     }
 }
 
-/// Line diff (unified, with 2 lines of context).
+/// Diff de linhas (unificado, com 2 linhas de contexto).
 fn line_diff(a: &str, b: &str) -> String {
     let x: Vec<&str> = a.split('\n').collect();
     let y: Vec<&str> = b.split('\n').collect();
@@ -212,7 +212,7 @@ fn line_diff(a: &str, b: &str) -> String {
     }
     let xm = &x[p..x.len() - s];
     let ym = &y[p..y.len() - s];
-    // LCS of the middle lines
+    // LCS das linhas do miolo
     let (n, m) = (xm.len(), ym.len());
     let mut ops: Vec<(char, &str)> = vec![];
     if n * m <= 25_000_000 {
@@ -313,7 +313,7 @@ fn save_doc(d: &mut Doc, force: bool) -> Result<(), (u16, String)> {
     let on_disk = std::fs::read(&d.abs).map_err(|e| bad(e.to_string()))?;
     let (disk_now, _, _) = decode(on_disk.clone()).map_err(bad)?;
     if disk_now != d.disk && !force {
-        return Err((409, format!("{} was changed outside the editor since it was opened.", d.rel)));
+        return Err((409, format!("{} foi alterado fora do editor desde que foi aberto.", d.rel)));
     }
     if !d.backed_up {
         let dir = backup_dir();
@@ -338,8 +338,8 @@ impl App {
         p.strip_prefix(&self.root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| p.to_string_lossy().to_string())
     }
 
-    /// Current content of a file: the editor's version (including unsaved
-    /// changes) if it is open, otherwise the one on disk.
+    /// Conteúdo atual de um arquivo: a versão do editor (com o que ainda não
+    /// foi salvo) se ele estiver aberto, senão a do disco.
     fn current_src(&self, p: &Path) -> Option<String> {
         if let Some(d) = self.docs.get(&self.rel_of(p)) {
             return Some(d.src.clone());
@@ -347,9 +347,9 @@ impl App {
         std::fs::read(p).ok().and_then(|r| decode(r).ok()).map(|x| x.0)
     }
 
-    /// Replaces each \input/\include with the file's content, recursively,
-    /// recording in `map` which file and line each output line came from.
-    /// LaTeX resolves paths relative to the main file's folder.
+    /// Troca cada \input/\include pelo conteúdo do arquivo, recursivamente,
+    /// anotando em `map` de que arquivo e linha veio cada linha da saída.
+    /// O LaTeX resolve os caminhos a partir da pasta do arquivo principal.
     #[allow(clippy::too_many_arguments)]
     fn flatten(&self, src: &str, rel: &str, file_dir: &Path, main_dir: &Path, seen: &mut Vec<PathBuf>, rep: &mut Flat, out: &mut String, map: &mut LineMap) {
         let fi = map.file_idx(rel);
@@ -373,7 +373,7 @@ impl App {
                             if include {
                                 map.emit(out, &format!("{}\\clearpage\n", ws), NO_FILE, 0);
                             }
-                            map.emit(out, &format!("{}% ===== start of {} =====\n", ws, irel), NO_FILE, 0);
+                            map.emit(out, &format!("{}% ===== início de {} =====\n", ws, irel), NO_FILE, 0);
                             seen.push(p.clone());
                             let dir = p.parent().unwrap_or(main_dir).to_path_buf();
                             self.flatten(&inner, &irel, &dir, main_dir, seen, rep, out, map);
@@ -381,18 +381,18 @@ impl App {
                             if !out.ends_with('\n') {
                                 map.emit(out, "\n", NO_FILE, 0);
                             }
-                            map.emit(out, &format!("{}% ===== end of {} =====\n", ws, irel), NO_FILE, 0);
+                            map.emit(out, &format!("{}% ===== fim de {} =====\n", ws, irel), NO_FILE, 0);
                             if include {
                                 map.emit(out, &format!("{}\\clearpage\n", ws), NO_FILE, 0);
                             }
                             if !b.src.ends_with('\n') {
-                                // the command did not end the line: keep what followed it in the same position
+                                // o comando não terminava a linha: mantém o que vinha depois na mesma posição
                                 out.pop();
                             }
                             line += nl;
                             continue;
                         }
-                        Some(p) => rep.missing.push(format!("{} (circular include)", self.rel_of(&p))),
+                        Some(p) => rep.missing.push(format!("{} (inclusão circular)", self.rel_of(&p))),
                         None => rep.missing.push(t.to_string()),
                     }
                 }
@@ -402,10 +402,10 @@ impl App {
         }
     }
 
-    /// Flattened text of the main file `main`, using the editor's versions.
+    /// Texto achatado do arquivo principal `main` com as versões do editor.
     fn flat_job(&self, main: &str) -> Result<(String, LineMap, Flat), String> {
         let abs = self.root.join(main);
-        let src = self.current_src(&abs).ok_or_else(|| format!("could not read {}", main))?;
+        let src = self.current_src(&abs).ok_or_else(|| format!("não consegui ler {}", main))?;
         let dir = abs.parent().unwrap_or(&self.root).to_path_buf();
         let mut rep = Flat::default();
         let mut map = LineMap::default();
@@ -415,8 +415,8 @@ impl App {
         Ok((out, map, rep))
     }
 
-    /// Files with \documentclass (in the document's folder and above) that
-    /// include `rel`, from smallest to largest.
+    /// Arquivos com \documentclass (na pasta do documento e acima) que
+    /// incluem `rel`, do menor para o maior.
     fn mains_for(&self, rel: &str) -> Vec<String> {
         let mut cands: Vec<(usize, String)> = vec![];
         let mut dir = self.root.join(rel).parent().map(|p| p.to_path_buf());
@@ -475,8 +475,8 @@ impl App {
         }))
     }
 
-    /// Macros that show an image (\newcommand with \includegraphics in the body):
-    /// how many arguments, whether they take an optional width and which argument is the file.
+    /// Macros que mostram imagem (\newcommand com \includegraphics no corpo):
+    /// quantos argumentos, se aceitam largura opcional e qual argumento é o arquivo.
     fn img_macros(&mut self, rel: &str) -> Value {
         let mut files: Vec<String> = vec![rel.to_string()];
         if let Some(m) = self.main_of(rel) {
@@ -516,7 +516,7 @@ impl App {
                 let Some(be) = p.match_brace(j, src.len()) else { continue };
                 let body = &src[j..be];
                 let Some(ig) = body.find("\\includegraphics") else { continue };
-                // argument used in the file name
+                // argumento usado no nome do arquivo
                 let after = &body[ig..];
                 let fa = after.find(']').map(|x| x + 1).unwrap_or(16);
                 let file_arg = after[fa..].find('#').and_then(|h| after[fa + h + 1..].chars().next()).and_then(|c| c.to_digit(10));
@@ -527,8 +527,8 @@ impl App {
                     let num: String = body[..k].chars().rev().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<Vec<_>>().into_iter().rev().collect();
                     num.parse().ok()
                 });
-                // arguments that only appear in the "else" branch of \IfFileExists (the
-                // missing-image placeholder text): they vanish from the PDF when the image exists
+                // argumentos que só aparecem no "senão" de \IfFileExists (o texto
+                // do marcador de imagem que falta): somem do PDF quando a imagem existe
                 let mut hidden: Vec<i64> = vec![];
                 if let Some(ix) = body.find("\\IfFileExists") {
                     let bp = latex::P::new(body);
@@ -541,7 +541,7 @@ impl App {
                         let Some(k) = bp.match_brace(j, body.len()) else { break };
                         parts.push((j, k));
                         j = k;
-                        // skip whitespace and comments (% to end of line) between the arguments
+                        // pula espaços e comentários (% até o fim da linha) entre os argumentos
                         loop {
                             if body[j..].starts_with('%') {
                                 j += body[j..].find('\n').map_or(body.len() - j, |x| x + 1);
@@ -563,7 +563,7 @@ impl App {
                         }
                     }
                 }
-                // how each argument is rendered in the PDF: {\small #3} -> small, \caption{#3} -> caption
+                // como cada argumento sai no PDF: {\small #3} -> pequeno, \caption{#3} -> legenda
                 let skip = else_range(body);
                 let mut sty = serde_json::Map::new();
                 for k in 1..=nargs {
@@ -578,7 +578,7 @@ impl App {
                         break Some(i);
                     };
                     let Some(pos) = pos else { continue };
-                    // group { ... } that contains the argument
+                    // grupo { ... } que contém o argumento
                     let mut d = 0i32;
                     let mut g = None;
                     for (j, ch) in body[..pos].char_indices().rev() {
@@ -613,7 +613,7 @@ impl App {
                         sty.insert(ai.to_string(), Value::Object(s));
                     }
                 }
-                // \label{fig:#1}: the figure number comes from the .aux
+                // \label{fig:#1}: o número da figura vem do .aux
                 let label = body.find("\\label{").and_then(|a| body[a + 7..].find('}').map(|e| body[a + 7..a + 7 + e].to_string()));
                 out.insert(format!("\\{}", name), json!({"file": f, "nargs": nargs, "opt": opt, "id": id, "default": width.unwrap_or(1.0), "hidden": hidden, "argsty": sty, "label": label, "labelopt": opt, "centered": body.contains("\\begin{center}") || body.contains("\\centering"), "float": body.contains("\\begin{figure") || body.contains("\\begin{table")}));
                 from = be;
@@ -667,7 +667,7 @@ impl App {
                 let id = u_field(&body, "id")?;
                 let mut inl: Vec<Inline> = serde_json::from_value(body.get("inl").cloned().unwrap_or(json!([]))).map_err(|e| bad(e.to_string()))?;
                 let d = self.doc(&body)?;
-                let b = d.blocks.get(id).filter(|b| b.is_text() && !b.locked).ok_or_else(|| bad("block is not editable"))?.clone();
+                let b = d.blocks.get(id).filter(|b| b.is_text() && !b.locked).ok_or_else(|| bad("bloco não editável"))?.clone();
                 let par = match b.kind {
                     "item" => format!("\n{}\\item ", leading_ws(&b.pre)),
                     "para" => "\n\n".to_string(),
@@ -694,7 +694,7 @@ impl App {
                 let wh = s_field(&body, "where")?.to_string();
                 let mut inl: Vec<Inline> = serde_json::from_value(body.get("inl").cloned().unwrap_or(json!([]))).map_err(|e| bad(e.to_string()))?;
                 let d = self.doc(&body)?;
-                let b = d.blocks.get(id).filter(|b| b.is_text()).ok_or_else(|| bad("invalid block"))?.clone();
+                let b = d.blocks.get(id).filter(|b| b.is_text()).ok_or_else(|| bad("bloco inválido"))?.clone();
                 let par = if b.kind == "item" { format!("\n{}\\item ", leading_ws(&b.pre)) } else { "\n\n".to_string() };
                 let (content, caret) = rebuild(&[], &mut inl, &par);
                 if content.trim().is_empty() {
@@ -722,7 +722,7 @@ impl App {
             "merge" => {
                 let id = u_field(&body, "id")?;
                 let d = self.doc(&body)?;
-                let cur = d.blocks.get(id).filter(|b| b.is_text() && !b.locked).ok_or_else(|| bad("invalid block"))?.clone();
+                let cur = d.blocks.get(id).filter(|b| b.is_text() && !b.locked).ok_or_else(|| bad("bloco inválido"))?.clone();
                 let mut p = id;
                 let prev = loop {
                     if p == 0 {
@@ -757,7 +757,7 @@ impl App {
                 let id = u_field(&body, "id")?;
                 let mut src = s_field(&body, "src")?.replace("\r\n", "\n");
                 let d = self.doc(&body)?;
-                let b = d.blocks.get(id).ok_or_else(|| bad("invalid block"))?.clone();
+                let b = d.blocks.get(id).ok_or_else(|| bad("bloco inválido"))?.clone();
                 if b.src.ends_with('\n') && !src.ends_with('\n') && !src.is_empty() {
                     src.push('\n');
                 }
@@ -771,7 +771,7 @@ impl App {
                 let id = u_field(&body, "id")?;
                 let to = s_field(&body, "to")?.to_string();
                 let d = self.doc(&body)?;
-                let b = d.blocks.get(id).filter(|b| b.is_text() && !b.locked && b.kind != "item").ok_or_else(|| bad("invalid block"))?.clone();
+                let b = d.blocks.get(id).filter(|b| b.is_text() && !b.locked && b.kind != "item").ok_or_else(|| bad("bloco inválido"))?.clone();
                 let (cs, ce) = b.content_range();
                 let content = d.src[cs..ce].to_string();
                 let ws = leading_ws(&b.pre).to_string();
@@ -875,11 +875,11 @@ impl App {
                 let rel = safe_rel(s_field(&body, "path")?)?;
                 self.doc(&body)?;
                 let Some(main) = self.main_of(&rel) else {
-                    return Ok(json!({"main": null, "nomain": true, "running": false, "failed": true, "errors": [{"msg": "No file with \\documentclass includes this file, so it cannot be compiled. Open the main file or create a wrapper."}]}));
+                    return Ok(json!({"main": null, "nomain": true, "running": false, "failed": true, "errors": [{"msg": "Nenhum arquivo com \\documentclass inclui este arquivo, então não dá para compilar. Abra o arquivo principal ou crie um wrapper."}]}));
                 };
                 let (text, mut map, _) = self.flat_job(&main).map_err(bad)?;
-                // ask LaTeX for the page measurements (the editor draws the pages with them)
-                let text = format!("{}{}", build::GEOM_PROBE, text);
+                // pede ao LaTeX as medidas da página (o editor desenha as páginas com elas)
+                let text = format!("{}{}{}", build::draft_images(), build::GEOM_PROBE, text);
                 map.lines.insert(0, (build::NO_FILE, 0));
                 let mut snaps = HashMap::new();
                 for f in &map.files {
@@ -900,12 +900,12 @@ impl App {
             }
             "layout" => {
                 let rel = safe_rel(s_field(&body, "path")?)?;
-                let main = self.main_of(&rel).ok_or_else(|| bad("no main file"))?;
+                let main = self.main_of(&rel).ok_or_else(|| bad("sem arquivo principal"))?;
                 let res = self.builds.lock().unwrap().get(&main).and_then(|s| s.ok.clone());
                 let Some(r) = res else { return Ok(json!({"seq": 0})) };
                 let d = self.doc(&body)?;
                 let stale = r.snapshots.get(&rel).map_or(true, |s| *s != d.src);
-                // lines of each block (in the current source)
+                // linhas de cada bloco (no fonte atual)
                 let mut starts = vec![0usize];
                 for (i, c) in d.src.bytes().enumerate() {
                     if c == b'\n' {
@@ -923,7 +923,7 @@ impl App {
                     let (l0, l1) = (line_of(b.start), line_of(b.end - 1));
                     let rs = build::rects_for(hits, l0, l1);
                     if !rs.is_empty() {
-                        // printed lines on each page (distinct baselines)
+                        // linhas impressas em cada página (linhas de base distintas)
                         let mut n: Vec<(u16, Vec<i32>)> = vec![];
                         if let Some(bb) = r.bases.get(&rel) {
                             for l in l0..=l1 {
@@ -943,7 +943,7 @@ impl App {
                         blocks.push(json!({"id": b.id, "r": rs.iter().map(|x| [x.p as f32, x.x0, x.y0, x.x1, x.y1]).collect::<Vec<_>>(), "n": n}));
                     }
                 }
-                // fill of each page (all source files)
+                // ocupação de cada página (todas as fontes)
                 let mut fill: Vec<[f32; 2]> = vec![[f32::MAX, 0.0]; r.pages + 1];
                 for per in r.hits.values() {
                     for v in per.values() {
@@ -963,7 +963,7 @@ impl App {
                 let mut text = s_field(&body, "text")?.replace("\r\n", "\n");
                 let d = self.doc(&body)?;
                 if s > e || e > d.src.len() || !d.blocks.iter().any(|b| b.start == s) || !d.blocks.iter().any(|b| b.end == e) {
-                    return Err(bad("invalid range"));
+                    return Err(bad("trecho inválido"));
                 }
                 if d.src[s..e].ends_with('\n') && !text.ends_with('\n') && !text.is_empty() {
                     text.push('\n');
@@ -1004,7 +1004,7 @@ impl App {
                 Ok(st)
             }
             "imgopt" => {
-                // allow a per-image width: \newcommand{\imagem}[3] -> [4][0.92]
+                // permite largura por imagem: \newcommand{\imagem}[3] -> [4][0.92]
                 let rel = safe_rel(s_field(&body, "path")?)?;
                 let mname = s_field(&body, "name")?.trim_start_matches('\\').to_string();
                 let head = format!("\\newcommand{{\\{}}}[", mname);
@@ -1015,7 +1015,7 @@ impl App {
                     }
                 }
                 let target = files.into_iter().find(|f| self.current_src(&self.root.join(f)).map_or(false, |s| s.contains(&head)));
-                let Some(f) = target else { return Err(bad(format!("Could not find the definition of \\{}.", mname))) };
+                let Some(f) = target else { return Err(bad(format!("Não achei a definição de \\{}.", mname))) };
                 let fb = json!({"path": f});
                 let d = self.doc(&fb)?;
                 let new = ops::add_width_option(&d.src, &mname).map_err(bad)?;
@@ -1029,15 +1029,15 @@ impl App {
                 let mode = s_field(&body, "mode")?.to_string();
                 let overwrite = body.get("overwrite").and_then(|x| x.as_bool()).unwrap_or(false);
                 if !to.ends_with(".tex") {
-                    return Err(bad("The name must end in .tex"));
+                    return Err(bad("O nome tem que terminar em .tex"));
                 }
                 self.doc(&body)?;
                 let dest = root.join(&to);
                 if to == from {
-                    return Err(bad("Choose a name different from the current file (to write to it, use Save)."));
+                    return Err(bad("Escolha um nome diferente do arquivo atual (para gravar nele, use Salvar)."));
                 }
                 if dest.exists() && !overwrite {
-                    return Err((409, format!("A file named {} already exists.", to)));
+                    return Err((409, format!("Já existe um arquivo {}.", to)));
                 }
                 let (src, crlf, bom, abs) = {
                     let d = &self.docs[&from];
@@ -1056,7 +1056,7 @@ impl App {
                     walk(&root, &root, &mut files);
                     return Ok(json!({"written": to, "inlined": rep.inlined, "missing": rep.missing, "files": files}));
                 }
-                // copy: the edits go to the new file; the original stays as it is on disk
+                // cópia: as edições vão para o arquivo novo; o original fica como está no disco
                 write_atomic(&dest, &src, crlf, bom)?;
                 self.docs.remove(&from);
                 self.docs.remove(&to);
@@ -1069,7 +1069,7 @@ impl App {
                 st["files"] = json!(files);
                 Ok(st)
             }
-            _ => Err((404, "unknown route".into())),
+            _ => Err((404, "rota desconhecida".into())),
         }
     }
 
@@ -1127,7 +1127,7 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-/// Range of the "else" branch of \IfFileExists{..}{..}{else} in a macro body.
+/// Faixa do "senão" de \IfFileExists{..}{..}{senão} num corpo de macro.
 fn else_range(body: &str) -> Option<(usize, usize)> {
     let ix = body.find("\\IfFileExists")?;
     let bp = latex::P::new(body);
@@ -1151,7 +1151,7 @@ fn else_range(body: &str) -> Option<(usize, usize)> {
     Some(parts[2])
 }
 
-/// .otf font from the tectonic cache (the same one the PDF uses).
+/// Fonte .otf do cache do tectonic (a mesma que o PDF usa).
 fn font_file(name: &str) -> Option<std::fs::File> {
     if !name.ends_with(".otf") || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'.') || name.contains("..") {
         return None;
@@ -1216,7 +1216,7 @@ fn handle(app: &mut App, mut req: Request) {
             let mut body = String::new();
             let _ = req.as_reader().read_to_string(&mut body);
             let out = if !ok {
-                Err((403, "invalid token".to_string()))
+                Err((403, "token inválido".to_string()))
             } else {
                 let v: Value = serde_json::from_str(&body).unwrap_or(json!({}));
                 app.api(&p[5..], v)
@@ -1227,10 +1227,10 @@ fn handle(app: &mut App, mut req: Request) {
             };
             req.respond(text(&v.to_string(), "application/json; charset=utf-8").with_status_code(code))
         }
-        _ => req.respond(Response::from_string("not found").with_status_code(404)),
+        _ => req.respond(Response::from_string("não encontrado").with_status_code(404)),
     };
     if let Err(e) = res {
-        eprintln!("response error: {}", e);
+        eprintln!("erro de resposta: {}", e);
     }
 }
 
@@ -1275,8 +1275,8 @@ fn open_window(url: &str) {
     }
 }
 
-/// `tex-editor --check <folder>`: checks on every .tex file that the parser
-/// rebuilds the source byte for byte, and counts the locked blocks.
+/// `tex-editor --check <pasta>`: confere em todos os .tex que o parser
+/// reconstrói o fonte byte a byte e conta os trechos travados.
 fn check(root: &Path) {
     let mut files = vec![];
     walk(root, root, &mut files);
@@ -1284,7 +1284,7 @@ fn check(root: &Path) {
     for f in &files {
         let Ok(raw) = std::fs::read(root.join(f)) else { continue };
         let Ok((src, _, _)) = decode(raw) else {
-            println!("NOT-UTF8  {}", f);
+            println!("NÃO-UTF8  {}", f);
             continue;
         };
         total += 1;
@@ -1293,16 +1293,16 @@ fn check(root: &Path) {
         let cat: String = bl.iter().map(|b| b.src.as_str()).collect();
         if cat != src {
             bad += 1;
-            println!("DIFFERENT {}", f);
+            println!("DIFERENTE {}", f);
         }
         for b in bl.iter().filter(|b| b.locked) {
             locked += 1;
             if locked <= 15 {
-                println!("LOCKED    {} :: {}", f, b.src.chars().take(110).collect::<String>().replace('\n', "⏎"));
+                println!("TRAVADO   {} :: {}", f, b.src.chars().take(110).collect::<String>().replace('\n', "⏎"));
             }
         }
     }
-    println!("{} files, {} blocks, {} mismatched rebuilds, {} locked blocks", total, blocks, bad, locked);
+    println!("{} arquivos, {} blocos, {} reconstruções diferentes, {} blocos travados", total, blocks, bad, locked);
 }
 
 fn main() {
@@ -1318,7 +1318,7 @@ fn main() {
         path = PathBuf::from(format!("\\\\wsl.localhost\\Ubuntu{}", arg.replace('/', "\\")));
     }
     if !path.exists() {
-        eprintln!("Path not found: {}", arg);
+        eprintln!("Caminho não encontrado: {}", arg);
         std::process::exit(1);
     }
     let path = if path.is_absolute() { path } else { std::env::current_dir().unwrap().join(path) };
@@ -1332,13 +1332,13 @@ fn main() {
     let seed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() ^ ((std::process::id() as u128) << 64);
     let token = format!("{:032x}", seed.wrapping_mul(0x9E3779B97F4A7C15F39CC0605CEDC835));
     let port: u16 = std::env::var("TEX_EDITOR_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7357);
-    let server = Server::http(("127.0.0.1", port)).or_else(|_| Server::http("127.0.0.1:0")).expect("could not open the port");
+    let server = Server::http(("127.0.0.1", port)).or_else(|_| Server::http("127.0.0.1:0")).expect("não consegui abrir a porta");
     let addr = server.server_addr().to_ip().unwrap();
     let url = format!("http://localhost:{}/", addr.port());
     println!("tex-editor");
-    println!("  folder: {}", root.display());
-    println!("  open:   {}", url);
-    println!("  (Ctrl+C quits; unsaved changes are lost)");
+    println!("  pasta: {}", root.display());
+    println!("  abra:  {}", url);
+    println!("  (Ctrl+C encerra; alterações não salvas são perdidas)");
     if !no_open {
         open_window(&url);
     }

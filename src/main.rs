@@ -13,10 +13,18 @@ use std::time::{Duration, Instant, SystemTime};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const INDEX: &str = include_str!("../web/index.html");
-const APP_JS: &str = include_str!("../web/app.js");
+// One file: tiny_http only has 4 threads and each open connection holds one, so a
+// page asking for many files at once could leave the last of them waiting.
+const APP_JS: &str = concat!(
+    include_str!("../web/texview.js"),
+    "\n",
+    include_str!("../web/app.js"),
+    "\n",
+    include_str!("../web/pages.js"),
+    "\n",
+    include_str!("../web/layout.js"),
+);
 const APP_CSS: &str = include_str!("../web/app.css");
-const PAGES_JS: &str = include_str!("../web/pages.js");
-const LAYOUT_JS: &str = include_str!("../web/layout.js");
 
 type R = Result<Value, (u16, String)>;
 
@@ -36,7 +44,6 @@ struct Doc {
     redo: Vec<(String, usize)>,
     last_edit: Option<(usize, Instant)>,
     backed_up: bool,
-    styles: Value,
 }
 
 fn decode(raw: Vec<u8>) -> Result<(String, bool, bool), String> {
@@ -58,7 +65,6 @@ impl Doc {
         let raw = std::fs::read(&abs).map_err(|e| format!("Não consegui abrir {}: {}", rel, e))?;
         let (src, crlf, bom) = decode(raw)?;
         let mut d = Doc {
-            styles: styles::collect(&abs, root),
             abs,
             rel: rel.to_string(),
             disk: src.clone(),
@@ -622,6 +628,28 @@ impl App {
         Value::Object(out)
     }
 
+    /// Styles and macros of the preamble the document is really compiled with.
+    fn styles_for(&mut self, rel: &str) -> Value {
+        let abs = self.root.join(rel);
+        let Some((main, (text, _, _))) = self.main_of(rel).and_then(|m| self.flat_job(&m).ok().map(|j| (m, j))) else {
+            return styles::collect(&styles::gather(&abs, &self.root));
+        };
+        // packages kept next to the main file are not \input: read them too
+        let dir = self.root.join(&main).parent().map(|p| p.to_path_buf()).unwrap_or(self.root.clone());
+        let mut all = String::new();
+        for l in text.lines().filter(|l| l.trim_start().starts_with("\\usepackage") || l.trim_start().starts_with("\\RequirePackage")) {
+            let names = l.rsplit('{').next().unwrap_or("").split('}').next().unwrap_or("");
+            for n in names.split(',').map(str::trim).filter(|n| !n.is_empty() && !n.contains("..")) {
+                if let Some(t) = self.current_src(&dir.join(format!("{}.sty", n))) {
+                    all.push_str(&t);
+                    all.push('\n');
+                }
+            }
+        }
+        all.push_str(&text);
+        styles::collect(&all)
+    }
+
     fn main_of(&mut self, rel: &str) -> Option<String> {
         if let Some(m) = self.main_choice.get(rel) {
             return Some(m.clone());
@@ -656,9 +684,8 @@ impl App {
             }
             "open" => {
                 let rel = safe_rel(s_field(&body, "path")?)?;
-                let d = self.doc(&body)?;
-                let mut st = d.state();
-                st["styles"] = d.styles.clone();
+                let mut st = self.doc(&body)?.state();
+                st["styles"] = self.styles_for(&rel);
                 st["macros"] = self.img_macros(&rel);
                 Ok(st)
             }
@@ -821,9 +848,9 @@ impl App {
             "reload" => {
                 let rel = safe_rel(s_field(&body, "path")?)?;
                 self.docs.remove(&rel);
-                let d = self.doc(&body)?;
-                let mut st = d.state();
-                st["styles"] = d.styles.clone();
+                let mut st = self.doc(&body)?.state();
+                st["styles"] = self.styles_for(&rel);
+                st["macros"] = self.img_macros(&rel);
                 Ok(st)
             }
             "diff" => {
@@ -922,7 +949,14 @@ impl App {
                     }
                     let (l0, l1) = (line_of(b.start), line_of(b.end - 1));
                     let rs = build::rects_for(hits, l0, l1);
-                    if !rs.is_empty() {
+                    // full extent on the page, to cut the block out of the PDF
+                    let full: Vec<_> = if matches!(b.kind, "raw" | "math" | "cmd" | "para") {
+                        r.full.get(&rel).map(|f| build::rects_for(f, l0, l1)).unwrap_or_default()
+                    } else {
+                        vec![]
+                    };
+                    let flat = |v: &[build::Rect]| v.iter().map(|x| [x.p as f32, x.x0, x.y0, x.x1, x.y1]).collect::<Vec<_>>();
+                    if !rs.is_empty() || !full.is_empty() {
                         // linhas impressas em cada página (linhas de base distintas)
                         let mut n: Vec<(u16, Vec<i32>)> = vec![];
                         if let Some(bb) = r.bases.get(&rel) {
@@ -940,7 +974,7 @@ impl App {
                             }
                         }
                         let n: Vec<[u32; 2]> = n.iter().map(|x| [x.0 as u32, x.1.len() as u32]).collect();
-                        blocks.push(json!({"id": b.id, "r": rs.iter().map(|x| [x.p as f32, x.x0, x.y0, x.x1, x.y1]).collect::<Vec<_>>(), "n": n}));
+                        blocks.push(json!({"id": b.id, "r": flat(&rs), "f": flat(&full), "n": n}));
                     }
                 }
                 // ocupação de cada página (todas as fontes)
@@ -955,7 +989,8 @@ impl App {
                         }
                     }
                 }
-                Ok(json!({"seq": r.seq, "main": main, "pages": r.pages, "page_w": r.page_w, "page_h": r.page_h, "stale": stale, "blocks": blocks, "geom": r.geom, "labels": r.labels, "fill": fill.iter().skip(1).map(|f| if f[0] == f32::MAX { json!(null) } else { json!(f) }).collect::<Vec<_>>(), "ms": r.ms as u64}))
+                let lists: serde_json::Map<String, Value> = r.lists.iter().map(|(k, v)| (k.clone(), json!(v.iter().map(|x| [x.p as f32, x.x0, x.y0, x.x1, x.y1]).collect::<Vec<_>>()))).collect();
+                Ok(json!({"lists": lists, "seq": r.seq, "main": main, "pages": r.pages, "page_w": r.page_w, "page_h": r.page_h, "stale": stale, "blocks": blocks, "geom": r.geom, "labels": r.labels, "label_pages": r.label_pages, "cites": r.cites, "toc": r.toc, "fonts": r.fonts, "fill": fill.iter().skip(1).map(|f| if f[0] == f32::MAX { json!(null) } else { json!(f) }).collect::<Vec<_>>(), "ms": r.ms as u64}))
             }
             "replace" => {
                 let s = u_field(&body, "s")?;
@@ -1062,8 +1097,9 @@ impl App {
                 self.docs.remove(&to);
                 let d = Doc::load(&root, &to).map_err(bad)?;
                 let mut st = d.state();
-                st["styles"] = d.styles.clone();
                 self.docs.insert(to.clone(), d);
+                st["styles"] = self.styles_for(&to);
+                st["macros"] = self.img_macros(&to);
                 let mut files = vec![];
                 walk(&root, &root, &mut files);
                 st["files"] = json!(files);
@@ -1153,7 +1189,7 @@ fn else_range(body: &str) -> Option<(usize, usize)> {
 
 /// Fonte .otf do cache do tectonic (a mesma que o PDF usa).
 fn font_file(name: &str) -> Option<std::fs::File> {
-    if !name.ends_with(".otf") || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'.') || name.contains("..") {
+    if !(name.ends_with(".otf") || name.ends_with(".ttf")) || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || c == b'.') || name.contains("..") {
         return None;
     }
     let home = std::env::var("HOME").unwrap_or_default();
@@ -1191,8 +1227,6 @@ fn handle(app: &mut App, mut req: Request) {
         (Method::Get, "/") => req.respond(text(&INDEX.replace("__TOKEN__", &app.token), "text/html; charset=utf-8")),
         (Method::Get, "/app.js") => req.respond(text(APP_JS, "application/javascript; charset=utf-8")),
         (Method::Get, "/app.css") => req.respond(text(APP_CSS, "text/css; charset=utf-8")),
-        (Method::Get, "/pages.js") => req.respond(text(PAGES_JS, "application/javascript; charset=utf-8")),
-        (Method::Get, "/layout.js") => req.respond(text(LAYOUT_JS, "application/javascript; charset=utf-8")),
         (Method::Get, "/api/pdf") => {
             let ok = query.get("t").map_or(false, |t| *t == app.token);
             let main = query.get("main").cloned().unwrap_or_default();

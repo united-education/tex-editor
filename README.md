@@ -26,9 +26,12 @@ port). The process keeps running in the terminal; Ctrl+C stops it.
 | Superscript / subscript | Ctrl+Shift+= / Ctrl+= |
 | New paragraph or new `\item` | Enter |
 | Join with the previous one | Backspace at the start |
-| Formula | click it (live preview) or Ctrl+M to insert |
+| Formula | click it (visual editor) or Ctrl+M to insert |
+| Box title | click the title and type |
+| Footnote | click its number |
 | Heading / section | style selector in the toolbar |
-| Tables, figures, environments | clicking opens the code with a preview |
+| Tables, drawings | double-click opens the **Source** panel at that passage |
+| Room for the editor or the PDF | drag the divider between them (or ←/→ with it focused; double-click resets) |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 | Source side by side | **Source** button (also lets you edit the whole source) |
 | See what changed | **Changes** button |
@@ -36,9 +39,15 @@ port). The process keeps running in the terminal; Ctrl+C stops it.
 | Save as | Ctrl+Shift+S (a copy or a complete `.tex`, see below) |
 | Hidden codes | **¶** button (comments, `\label`, `\noindent`…) |
 
-Boxes (`\newtcolorbox`) are shown with the colors and titles from the
-preamble, which the editor reads from the `.tex` files in the folder and
-the folders above it.
+**The page never shows LaTeX code.** Code lives only in the **Source** panel
+and in the **¶** mode. Macros from the preamble are expanded and drawn, with
+their text editable in place. What HTML can't reproduce (tables, TikZ) is cut
+out of the compiled PDF; until the first compilation, a neutral placeholder
+stands there. Formulas the visual editor can't write back unchanged (siunitx,
+aligned environments) open in the Source panel instead.
+
+Boxes, headings, macros and colors come from the main file that includes the
+document, and from the files it includes.
 
 ## Page layout
 
@@ -67,7 +76,9 @@ way it comes out in the PDF:
   and commands that open a labeled paragraph are shown with the colors,
   sizes and labels defined there.
 - **Zoom:** − / + and **Fit** buttons in the toolbar. The **PDF** button
-  shows the real PDF alongside, for checking only.
+  shows the real PDF alongside, for checking only. Images appear there as
+  empty frames, because compilation skips them to be faster
+  (`TEX_EDITOR_FULL_PDF=1` includes them).
 
 Compilation only happens when you ask for it: the **▶ Compile** button (or
 F5). It is gray when the PDF matches the text and green when there are
@@ -98,7 +109,7 @@ and the bar under the main toolbar shows the block and the page it is on:
 | New page before | `\newpage` before the block |
 | With next / with previous | puts the two blocks side by side in columns |
 | Swap sides, + Column, Equal, Take out of column, Undo columns | edit the column row |
-| Duplicate, Code, Delete | also Delete on a block with no text selected |
+| Duplicate, Source, Delete | also Delete on a block with no text selected |
 
 The font and alignment layers are standard LaTeX environments, with no new
 package:
@@ -165,8 +176,8 @@ it asks to change the macro's definition: the width becomes an optional
 argument, and existing images keep their current width.
 
 tectonic must be installed, in `~/.local/bin/tectonic` or at the path in the
-`TEX_EDITOR_TECTONIC` variable. pdf.js and KaTeX come from a CDN, so the
-editor needs internet access.
+`TEX_EDITOR_TECTONIC` variable. pdf.js, KaTeX and MathLive come from a CDN, so
+the editor needs internet access.
 
 ## Files that include others (`\input`, `\include`)
 
@@ -236,7 +247,8 @@ cargo test
 - `src/ops.rs` holds the layout operations on the source: moving, columns,
   widths, image alignment, page breaks and the optional width of image
   macros.
-- `web/` is the interface. `app.js` handles editing; `pages.js` the PDF,
-  page view and page breaks; `layout.js` selection, the properties bar, the
-  grip, dragging, columns and images. KaTeX (with mhchem) and pdf.js come
-  from a CDN.
+- `web/` is the interface. `app.js` handles editing; `texview.js`
+  expands macros and draws them; `pages.js` the PDF, page view, page breaks
+  and cut-outs; `layout.js` selection, the properties bar, the
+  grip, dragging, columns and images. KaTeX (with mhchem), pdf.js and
+  MathLive come from a CDN.

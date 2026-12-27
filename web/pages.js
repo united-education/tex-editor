@@ -68,7 +68,13 @@ async function loadLayout() {
     PG.firstPage.set(b.id, Math.min(...b.r.map(r => r[0])));
   }
   applyGeometry();
-  document.querySelectorAll("#page .capname").forEach(c => { c.textContent = `Figura ${figNumber(c.dataset.key)}: `; });
+  document.querySelectorAll('#page .capname').forEach(c => { c.textContent = ''; c.append(capLabel('Figura', c.dataset.key)); });
+  // figures and tables without a cut-out get their number too
+  document.querySelectorAll('#page .raw[data-id]:not([data-crop])').forEach(w => { const b = S.blocks[+w.dataset.id]; if (b && w.querySelector('.cap-l')) w.replaceWith(rawBlock(b)); });
+  loadFonts();
+  document.querySelectorAll('#page .atom.k-ref').forEach(paintAtom);
+  numberHeadings();
+  collectCrops();
   loadPageKeys();
   placeBands();
   if (PG.show) await loadPdf();
@@ -89,26 +95,200 @@ function pdfjs() {
   return pdfReady;
 }
 
+// the compiled PDF, opened once for the panel, the page breaks and the cut-outs
+let pdfDoc = { tag: null, doc: null, loading: null };
+async function sharedPdf() {
+  const tag = PG.main + '#' + PG.seq;
+  if (pdfDoc.tag !== tag) {
+    const old = pdfDoc.loading;
+    const url = `/api/pdf?main=${encodeURIComponent(PG.main)}&seq=${PG.seq}&t=${TOKEN}`;
+    pdfDoc = { tag, loading: pdfjs().then(lib => lib.getDocument({ url }).promise) };
+    // leave time for drawings of the previous PDF to finish
+    if (old) setTimeout(() => old.then(d => d.destroy()).catch(() => {}), 5000);
+  }
+  return pdfDoc.loading;
+}
+
+// ------------------------------------------- blocks cut out of the PDF
+// Tables, drawings and whatever HTML can't reproduce are shown as pictures of
+// the compiled page. They are found by source, so a block that changed since
+// then falls back to an approximation until the next build.
+const CROP_DPR = 2.5; // px per bp
+PG.crops = new Map(); // block key -> [{ p, x0, y0, x1, y1, cv }]
+PG.cropPages = new Map();
+
+// The lines of a table of contents (or bibliography) belong to the .toc (.bbl)
+// file, not to this one: from its heading to its last line, page by page.
+const AUX_LISTS = [[/\\tableofcontents/, 'toc'], [/\\listoffigures/, 'lof'], [/\\listoftables/, 'lot'], [/\\bibliography(?![a-z])/, 'bbl']];
+function growList(rows, per) {
+  const p0 = Math.min(...rows.map(r => r[0]));
+  // the end of the text before it is recorded at this line too
+  for (const p of [...per.keys()]) if (p < p0) per.delete(p);
+  for (const [p, x0, y0, x1, y1] of rows) {
+    const q = per.get(p);
+    if (!q) per.set(p, { p, x0, y0, x1, y1 });
+    else { q.x0 = Math.min(q.x0, x0); q.y0 = Math.min(q.y0, y0); q.x1 = Math.max(q.x1, x1); q.y1 = Math.max(q.y1, y1); }
+  }
+}
+
+function collectCrops() {
+  const L = PG.layout;
+  if (!L.geom || L.stale) return;
+  const tag = PG.main + '#' + PG.seq;
+  if (PG.cropTag !== tag) { PG.crops = new Map(); PG.cropPages = new Map(); PG.cropTag = tag; }
+  PG.whole = new Set();
+  keyBlocks();
+  for (const x of L.blocks) {
+    const b = S.blocks[x.id];
+    if (!b || !x.f || !(x.f.length || (x.r.length && b.kind !== 'para'))) continue;
+    const per = new Map();
+    for (const r of [...x.f, ...x.r]) {
+      const q = per.get(r[0]);
+      if (!q) per.set(r[0], { p: r[0], x0: r[1], y0: r[2], x1: r[3], y1: r[4] });
+      else { q.x0 = Math.min(q.x0, r[1]); q.y0 = Math.min(q.y0, r[2]); q.x1 = Math.max(q.x1, r[3]); q.y1 = Math.max(q.y1, r[4]); }
+    }
+    const list = b.kind === 'raw' ? null : AUX_LISTS.find(l => l[0].test(b.src)), rows = list && L.lists && L.lists[list[1]];
+    if (rows && rows.length) growList(rows, per);
+    // drawn over the whole page (covers)
+    if (b.kind === 'raw' && /current page\b/.test(b.src)) {
+      for (const p of per.keys()) { per.set(p, { p, x0: 1, y0: 1, x1: L.page_w - 1, y1: L.page_h - 1 }); PG.whole.add(p); }
+    }
+    PG.crops.set(b.key, [...per.values()].filter(q => q.x1 - q.x0 > 3 && q.y1 - q.y0 > 1).sort((a, b) => a.p - b.p));
+  }
+  for (const w of document.querySelectorAll('#page [data-crop]')) {
+    const b = S.blocks[+w.dataset.crop];
+    if (b) { w.classList.remove('silent'); if (!drawCrop(w, b)) { w.textContent = ''; w._other(); } }
+  }
+}
+
+function pageBitmap(p) {
+  if (!PG.cropPages.has(p)) {
+    PG.cropPages.set(p, (async () => {
+      const page = await (await sharedPdf()).getPage(p);
+      const vp = page.getViewport({ scale: CROP_DPR });
+      const c = document.createElement('canvas');
+      c.width = vp.width; c.height = vp.height;
+      await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+      return c;
+    })());
+    // whole pages are heavy: keep only the last few (the cut-outs stay)
+    if (PG.cropPages.size > 6) PG.cropPages.delete(PG.cropPages.keys().next().value);
+  }
+  return PG.cropPages.get(p);
+}
+
+const cropSeen = new IntersectionObserver(ents => {
+  for (const en of ents) if (en.isIntersecting) { cropSeen.unobserve(en.target); en.target._draw(); }
+}, { rootMargin: '1200px 0px' });
+
+// puts the picture(s) of the block in w; false if the PDF doesn't have it
+function drawCrop(w, b) {
+  const rs = PG.crops.get(b.key);
+  if (!rs || !rs.length) return false;
+  w.textContent = '';
+  w.classList.add('cropped');
+  const g = PG.layout && PG.layout.geom;
+  for (const r of rs) {
+    const pad = 1, x0 = r.x0 - pad, y0 = r.y0 - pad, cw = r.x1 - r.x0 + 2 * pad, ch = r.y1 - r.y0 + 2 * pad;
+    const c = el('canvas', 'crop');
+    c.width = Math.round(cw * CROP_DPR); c.height = Math.round(ch * CROP_DPR);
+    c.style.width = `calc(${cw.toFixed(2)} * var(--bp))`;
+    c.style.height = `calc(${ch.toFixed(2)} * var(--bp))`;
+    // distance from the text block's left edge, as on that page
+    if (g) c.dataset.x = (x0 - (r.p % 2 ? g.odd : g.even) * BP).toFixed(2);
+    c._draw = async () => {
+      if (!r.cv) {
+        try {
+          const bm = await pageBitmap(r.p);
+          const k = document.createElement('canvas');
+          k.width = c.width; k.height = c.height;
+          k.getContext('2d').drawImage(bm, -x0 * CROP_DPR, -y0 * CROP_DPR);
+          r.cv = k;
+        } catch (_) { return; }
+      }
+      c.getContext('2d').drawImage(r.cv, 0, 0);
+    };
+    if (r.cv) c._draw(); else cropSeen.observe(c);
+    w.append(c);
+  }
+  return true;
+}
+// horizontal place of the cut-outs, once they are on the page
+function placeCrops() {
+  const page = $('#page');
+  const left = page.getBoundingClientRect().left + parseFloat(getComputedStyle(page).paddingLeft);
+  const xs = [...page.querySelectorAll('canvas.crop')].map(c => [c, (c.parentElement.getBoundingClientRect().left - left) / PG.px]);
+  for (const [c, off] of xs) c.style.marginLeft = c.dataset.x == null ? '' : `calc(${(c.dataset.x - off).toFixed(2)} * var(--bp))`;
+}
+
+// ------------------------------------------- numbers and fonts of the build
+const plainTitle = t => normTxt(t.replace(/\\[a-zA-Z]+\*?/g, ''));
+// section numbers from the .aux, drawn the way \titleformat asks
+function numberHeadings() {
+  document.querySelectorAll('#page .hnum').forEach(e => e.remove());
+  let n = 0;
+  for (const f of document.querySelectorAll('#page .fn-n, #page h1.blk')) { if (f.tagName === 'H1') n = 0; else f.textContent = ++n; }
+  const toc = PG.layout && PG.layout.toc;
+  if (!toc) return;
+  let at = 0;
+  for (const h of document.querySelectorAll('#page .blk.heading')) {
+    const lvl = h.dataset.h, b = S.blocks[+h.dataset.id];
+    if (!b || b.env.endsWith('*')) continue;
+    const key = plainTitle(b.src.replace(/^[^{]*\{/, '').replace(/\}[^}]*$/, '').replace(/\\label\{.*$/, ''));
+    const same = (t, i) => t[0] === lvl && plainTitle(t[2]) === key && i >= at;
+    let k = toc.findIndex(same);
+    if (k < 0) k = toc.findIndex(t => t[0] === lvl && plainTitle(t[2]) === key);
+    if (k < 0 || !toc[k][1]) continue;
+    at = k + 1;
+    const tf = (S.styles || {})['#' + lvl] || {};
+    const shown = tf.shape === 'display' || (tf.label == null && lvl === 'chapter');
+    const e = el('span', 'hnum noread' + (shown ? ' disp' : ''));
+    e.contentEditable = 'false';
+    texInto(e, tf.label != null ? tf.label : lvl === 'chapter' ? '\\chaptertitlename\\ \\thechapter' : `\\the${lvl}`, { counters: { ['the' + lvl]: toc[k][1] } });
+    if (!e.textContent.trim()) continue;
+    const sep = tf.sep != null ? `calc(${tf.sep} * var(--pt))` : '1em';
+    if (shown) e.style.marginBottom = sep; else e.style.marginRight = sep;
+    h.prepend(e);
+  }
+}
+
+// the body font of the PDF, from tectonic's cache or installed in the system
+function loadFonts() {
+  const fs = PG.layout.fonts || [];
+  if (!fs[0] || PG.fontOf === fs[0]) return;
+  PG.fontOf = fs[0];
+  const page = $('#page');
+  let fam;
+  if (/^(lm|ec-lm|cm)(r|ti|bx)/.test(fs[0]) || /^lmroman/.test(fs[0])) fam = 'var(--f-serif)';
+  else if (/^(lmsans|lmss|ec-lmss|cmss)/.test(fs[0])) fam = 'var(--f-sans)';
+  else if (/[-_\d]/.test(fs[0]) && !/ /.test(fs[0])) {
+    fs.forEach((f, i) => {
+      if (!f) return;
+      const face = new FontFace('PdfBody', `url(/font/${f}.otf), url(/font/${f}.ttf)`, { weight: i & 1 ? '700' : '400', style: i & 2 ? 'italic' : 'normal' });
+      document.fonts.add(face);
+      face.load().catch(() => document.fonts.delete(face));
+    });
+    fam = 'PdfBody, var(--f-serif)';
+  } else fam = `${JSON.stringify(fs[0])}, var(--f-serif)`;
+  page.style.setProperty('--f-body', fam);
+  document.fonts.ready.then(() => { if (PG.layout) placeBands(); });
+}
+
 async function loadPdf() {
   if (!PG.layout || PG.pdfSeq === PG.seq) { paintOverlays(); return; }
-  const lib = await pdfjs().catch(e => { toast(e.message, true); return null; });
-  if (!lib) return;
   const seq = PG.seq;
-  const url = `/api/pdf?main=${encodeURIComponent(PG.main)}&seq=${seq}&t=${TOKEN}`;
-  const doc = await lib.getDocument({ url, disableAutoFetch: false }).promise;
-  if (seq !== PG.seq) return;
-  const old = PG.pdf;
+  const doc = await sharedPdf().catch(e => { toast(e.message, true); return null; });
+  if (!doc || seq !== PG.seq) return;
   PG.pdf = doc;
   PG.pdfSeq = seq;
   buildPageShells();
-  if (old) old.destroy();
 }
 
 function paneWidth() { return Math.max(200, $('#pages-list').clientWidth - 28); }
 
 function buildPageShells() {
   const list = $('#pages-list');
-  const keepTop = list.scrollTop;
+  const keepTop = list.scrollTop / (PG.scale || 1);
   const n = PG.pdf.numPages;
   const w = paneWidth();
   const pw = PG.layout.page_w, ph = PG.layout.page_h;
@@ -135,7 +315,7 @@ function buildPageShells() {
     list.append(sh);
     PG.observer.observe(sh);
   }
-  list.scrollTop = keepTop;
+  list.scrollTop = keepTop * PG.scale;
   $('#pages-title').textContent = `Pages (${n})`;
   paintOverlays();
 }
@@ -312,6 +492,9 @@ function applyGeometry() {
   page.style.setProperty('--pt', (BP * s).toFixed(4) + 'px'); // 1 TeX pt on screen
   page.style.setProperty('--ex', (0.4306 * g.fs * BP * s).toFixed(3) + 'px'); // 1 ex of Latin Modern
   page.style.setProperty('--pi', (g.pi * BP * s).toFixed(3) + 'px');
+  page.style.setProperty('--bp', s.toFixed(4) + 'px');
+  page.style.setProperty('--fs', (g.fs * BP * s).toFixed(3) + 'px');
+  page.style.setProperty('--ps', (g.ps * BP * s).toFixed(3) + 'px');
   page.style.setProperty('--ml', (left * s) + 'px');
   page.style.setProperty('--mr', (right * s) + 'px');
   const z = $('#zoom-v');
@@ -319,10 +502,12 @@ function applyGeometry() {
   return true;
 }
 
-function setZoom(z) {
-  PG.zoom = z;
-  if (applyGeometry()) placeBands();
+function refit() {
+  // keep the same passage on screen
+  const d = $('#doc'), at = d.scrollTop / d.scrollHeight;
+  if (applyGeometry()) { placeBands(); d.scrollTop = at * d.scrollHeight; }
 }
+function setZoom(z) { PG.zoom = z; refit(); }
 
 const cm = bp => (bp / 72 * 2.54).toFixed(1) + ' cm';
 
@@ -369,6 +554,7 @@ function bandAnchor(e) {
 function freeAt(k) {
   const L = PG.layout, g = L.geom;
   const f = L.fill[k - 1];
+  if (PG.whole && PG.whole.has(k)) return 0;
   return f ? Math.max(0, (g.top + g.th) * BP - f[1]) : 0;
 }
 
@@ -499,9 +685,7 @@ async function loadPageKeys() {
   if (!L || !L.geom || PG.keysSeq === tag || PG.keysLoading === tag) return;
   PG.keysLoading = tag;
   try {
-    const lib = await pdfjs();
-    const own = !(PG.pdf && PG.pdfSeq === seq);
-    const doc = own ? await lib.getDocument({ url: `/api/pdf?main=${encodeURIComponent(PG.main)}&seq=${seq}&t=${TOKEN}` }).promise : PG.pdf;
+    const doc = await sharedPdf();
     const g = L.geom, top = g.top * BP - 4, bot = (g.top + g.th) * BP + 4;
     const keys = new Map();
     for (let p = 1; p <= doc.numPages; p++) {
@@ -518,11 +702,17 @@ async function loadPageKeys() {
       keys.set(p, rows.slice(0, 6).map(r => normTxt(r.items.sort((a, b) => a.x - b.x).map(i => i.s).join(''))).filter(k => k.length >= 6));
       if (seq !== PG.seq || tag !== PG.main + "#" + PG.seq) return;
     }
-    if (own) doc.destroy();
     PG.keys = keys;
     PG.keysSeq = tag;
     placeBands();
   } catch (_) { /* stay with SyncTeX */ } finally { if (PG.keysLoading === tag) PG.keysLoading = 0; }
+}
+
+// a table drawn from the PDF still counts as text
+function tableText(e) {
+  const b = S.blocks[+e.dataset.id];
+  const flat = ns => (ns || []).map(n => (n.t === 'text' ? n.v : n.c ? flat(n.c) : n.args ? n.args.map(a => flat(a.c)).join('') : n.kind === 'si' ? siText(n.src) : n.t === 'atom' && n.kind === 'math' ? stripMath(n.src).replace(/\\[a-zA-Z]+/g, '') : '')).join('');
+  return b && b.table ? b.table.map(r => r.map(c => flat(c.inl)).join('')).join('') : '';
 }
 
 // editor text, letters and digits only, with the origin of each character
@@ -533,14 +723,14 @@ function textStream(leaves) {
     if (isFloatLeaf(e)) continue;
     if (!e.matches('.blk')) {
       // box title, table: the text counts, but the break goes before the block
-      const t = normTxt(e.classList.contains('env-h') ? (e.firstChild ? e.firstChild.textContent : '') : e.textContent);
+      const t = normTxt(e.classList.contains('env-h') ? (e.firstChild ? e.firstChild.textContent : '') : e.classList.contains('cropped') ? tableText(e) : e.textContent);
       for (const c of t) { s += c; map.push([e, null, 0]); }
       continue;
     }
     // editable text + what formulas and quantities display (the PDF has it too)
     const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
       acceptNode: x => x.nodeType === 1
-        ? (x.matches('.pgx, .mhide, .mname, .mraw, .mchip, .fslot') ? NodeFilter.FILTER_REJECT : x.matches('.atom.k-math, .atom.k-ce, .atom.k-si, .atom.k-sym') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)
+        ? (x.matches('.pgx, .mhide, .mname, .mraw, .mchip, .fslot') ? NodeFilter.FILTER_REJECT : x.matches('.atom.k-math, .atom.k-ce, .atom.k-si, .atom.k-sym, .atom.k-ref, .atom.k-cmd:not(.silent)') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)
         : (acceptText(x, e) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
     });
     let n;
@@ -573,7 +763,9 @@ function textBreaks(leaves, firstPage, bands) {
     const rows = PG.keys.get(p) || [];
     // a page has ~3k letters: a short snippet only counts if it is nearby
     const find = k => {
-      const i = k.length >= 8 ? s.indexOf(k, cursor) : -1;
+      let i = k.length >= 8 ? s.indexOf(k, cursor) : -1;
+      // a few words may be in the middle of any sentence: only at the start of a block
+      if (k.length < 20) while (i > 0 && map[i - 1][0] === map[i][0]) i = s.indexOf(k, i + 1);
       const win = k.length >= 40 ? 20000 : k.length >= 20 ? 9000 : 3500;
       return i >= 0 && i - cursor < win ? i : -1;
     };
@@ -596,10 +788,21 @@ function textBreaks(leaves, firstPage, bands) {
     }
     if (best < 0) continue;
     // found via the 2nd/3rd line: step back by the length of the previous text lines
-    // (float captions are not in the editor text; the regex matches the PDF's caption prefix)
+    // (only those that are really there: float captions and pictures are not in it)
     let back = 0;
-    for (let q = 0; q < row; q++) if (!/^(figura|tabela)\d/.test(rows[q])) back += rows[q].length;
+    for (let q = row - 1; q >= 0; q--) {
+      const w = s.slice(Math.max(0, best - back - rows[q].length - 4), best - back);
+      let hit = 0;
+      for (let i = 0; i + 3 <= rows[q].length; i++) if (w.includes(rows[q].substr(i, 3))) hit++;
+      if (hit >= (rows[q].length - 2) * 0.6) back += rows[q].length;
+    }
     best = Math.max(cursor, best - back);
+    // the first line itself, when it is right there, is surer than counting letters
+    for (let q = 0; q < row; q++) {
+      if (rows[q].length < 12) continue;
+      const i = s.lastIndexOf(rows[q], best + rows[q].length);
+      if (i >= cursor && best - i < 600) { best = i; break; }
+    }
     const [leaf, node, off] = map[best];
     const clean = best === 0 || map[best - 1][0] !== leaf;
     cuts.push({ k: last, next: p, leaf, node, off, clean });
@@ -659,7 +862,9 @@ function placeFloats(leaves) {
       if (first < fp.p) {
         // paragraph continued from the previous page: the figure goes right after the break
         inside = e.querySelector(`.pgx.pband[data-next="${fp.p}"]`);
-        if (!inside) continue;
+        if (!inside && !e.matches('.heading')) continue;
+        // (a heading is never split: it only left a mark at the foot of that page)
+        if (!inside) target = bandAnchor(e);
       } else target = bandAnchor(e);
       break;
     }
@@ -706,6 +911,7 @@ function slotFor(unit, island = true) {
 function placeBands() {
   const page = $('#page');
   restoreFloats();
+  placeCrops();
   page.querySelectorAll('.pband, .pgx, .pv-top').forEach(x => {
     const p = x.parentNode; x.remove(); if (p && p.normalize) p.normalize();
   });
@@ -849,6 +1055,43 @@ function showBuildInfo() {
   modal({ title: 'Compile', readOnlyHtml: box });
 }
 
+// Divider between the editor and a side panel: drag it (or use ← → when it has
+// the focus); double click goes back to the default. The width is remembered.
+function setupSplit(bar, panel, name, dflt) {
+  const main = $('#main'), key = 'tex-editor:split-' + name;
+  const set = pct => {
+    pct = Math.max(12, Math.min(80, pct));
+    panel.style.width = pct.toFixed(2) + '%';
+    bar.setAttribute('aria-valuenow', Math.round(pct));
+    return pct;
+  };
+  const save = pct => { try { localStorage.setItem(key, pct); } catch (_) { /* no storage */ } };
+  let cur = dflt;
+  try { cur = parseFloat(localStorage.getItem(key)) || dflt; } catch (_) { /* no storage */ }
+  set(cur);
+  bar.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    document.body.classList.add('splitting');
+    const x0 = e.clientX, w0 = panel.getBoundingClientRect().width, total = main.clientWidth;
+    // the editor always keeps some room
+    const max = w0 + Math.max(0, $('#doc').getBoundingClientRect().width - 280);
+    const move = ev => { cur = set(Math.min(max, w0 + x0 - ev.clientX) / total * 100); };
+    const up = () => {
+      bar.removeEventListener('pointermove', move);
+      document.body.classList.remove('splitting');
+      save(cur);
+    };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('lostpointercapture', up, { once: true });
+  });
+  bar.addEventListener('dblclick', () => { cur = set(dflt); save(cur); });
+  bar.addEventListener('keydown', e => {
+    const d = { ArrowLeft: 2, ArrowRight: -2 }[e.key];
+    if (d) { e.preventDefault(); cur = set(cur + d); save(cur); }
+  });
+}
+
 function togglePages(on) {
   PG.show = on == null ? !PG.show : on;
   $('#pages').hidden = !PG.show;
@@ -908,7 +1151,7 @@ hooks.state.push(r => {
     refreshPlay();
   }
 });
-hooks.render.push(() => { placeBands(); markErrors(); PG.lastFocusUnit = null; });
+hooks.render.push(() => { numberHeadings(); placeBands(); markErrors(); PG.lastFocusUnit = null; });
 
 document.addEventListener('DOMContentLoaded', () => {
   $('#b-pages').onclick = () => togglePages();
@@ -919,14 +1162,23 @@ document.addEventListener('DOMContentLoaded', () => {
   try { saved = localStorage.getItem('tex-editor:pages') ?? '1'; } catch (_) { /* no storage */ }
   togglePages(saved === '1');
   let rt, gt, lastW = 0;
-  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (PG.pdf && PG.show) buildPageShells(); }, 250); });
+  // the PDF follows the width of its panel
+  let lastP = 0;
+  new ResizeObserver(() => {
+    const w = $('#pages-list').clientWidth;
+    if (!w || Math.abs(w - lastP) < 2) return;
+    lastP = w;
+    clearTimeout(rt); rt = setTimeout(() => { if (PG.pdf && PG.show) buildPageShells(); }, 120);
+  }).observe($('#pages-list'));
+  setupSplit($('#split-pages'), $('#pages'), 'pages', 38);
+  setupSplit($('#split-source'), $('#source'), 'source', 42);
   // the page follows the available width (window, open panels)
   new ResizeObserver(() => {
     const w = $('#doc').clientWidth;
     if (Math.abs(w - lastW) < 2) return;
     lastW = w;
     clearTimeout(gt);
-    gt = setTimeout(() => { if (!PG.zoom && applyGeometry()) placeBands(); }, 120);
+    gt = setTimeout(() => { if (!PG.zoom) refit(); }, 120);
   }).observe($('#doc'));
   const cur = () => PG.zoom || Math.round(PG.px * 72 / 96 * 10) / 10;
   $('#z-in').onclick = () => setZoom(Math.min(3, cur() + 0.1));

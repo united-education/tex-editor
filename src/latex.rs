@@ -54,6 +54,15 @@ pub struct Cell {
     pub inl: Vec<Inline>,
 }
 
+/// Argument of `\begin{env}[..]{..}`; `s..e` is its byte range in the file.
+#[derive(Clone, Debug, Serialize)]
+pub struct EnvArg {
+    pub opt: bool,
+    pub s: usize,
+    pub e: usize,
+    pub v: String,
+}
+
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct Block {
     pub id: usize,
@@ -72,6 +81,8 @@ pub struct Block {
     pub env: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opt: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<EnvArg>,
     pub src: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub table: Option<Vec<Vec<Cell>>>,
@@ -117,6 +128,14 @@ pub const LIST_ENVS: &[&str] = &["itemize", "enumerate", "description", "compact
 
 const BRACE_ARG_ENVS: &[&str] = &["minipage", "multicols", "multicols*", "adjustwidth"];
 
+/// Environments that take no argument: a `{` right after them opens a group.
+const NO_ARG_ENVS: &[&str] = &[
+    "document", "center", "flushleft", "flushright", "quote", "quotation", "verse", "abstract",
+    "itemize", "enumerate", "description", "compactitem", "compactenum", "titlepage", "sloppypar",
+    "landscape", "raggedright", "raggedleft", "centering", "proof", "singlespace", "onehalfspace",
+    "tiny", "scriptsize", "footnotesize", "small", "normalsize", "large", "Large", "LARGE", "huge", "Huge",
+];
+
 const HEADINGS: &[(&str, u8)] = &[
     ("part", 0),
     ("chapter", 1),
@@ -153,6 +172,17 @@ const LAYOUT: &[&str] = &[
     "strut", "null", "leavevmode", "selectfont", "fontsize", "addvspace", "needspace",
     "enlargethispage", "index", "hyphenation", "phantomsection", "vskip", "hskip", "unskip",
     "ignorespaces", "rowcolor", "arraystretch", "noalign", "FloatBarrier", "columnbreak",
+];
+
+/// Layout commands without arguments: the `{` in `\noindent{\small Text}` opens
+/// a group of text, not an argument.
+const NO_ARG_LAYOUT: &[&str] = &[
+    "noindent", "indent", "medskip", "bigskip", "smallskip", "par", "newline", "centering",
+    "raggedright", "raggedleft", "small", "footnotesize", "scriptsize", "tiny", "large", "Large",
+    "LARGE", "huge", "Huge", "normalsize", "bfseries", "itshape", "mdseries", "upshape", "rmfamily",
+    "sffamily", "ttfamily", "scshape", "normalfont", "hfill", "allowbreak", "nobreak", "protect",
+    "relax", "strut", "null", "leavevmode", "selectfont", "phantomsection", "unskip",
+    "ignorespaces", "FloatBarrier", "columnbreak",
 ];
 
 const REFS: &[&str] = &[
@@ -455,6 +485,17 @@ impl<'a> P<'a> {
         }
     }
 
+    /// i points at '%'. TeX drops the comment together with its line break, so a
+    /// comment between two lines of a paragraph does not end it. Returns where
+    /// the paragraph's text goes on, or None if it stops there.
+    fn after_comments(&self, i: usize) -> Option<usize> {
+        let mut j = i;
+        while j < self.b.len() && self.b[j] == b'%' {
+            j = self.skip_sp(self.after_line(j));
+        }
+        (j < self.b.len() && !matches!(self.b[j], b'\n' | b'\r') && !self.structural_at(j)).then_some(j)
+    }
+
     /// Does something at j (start of a line) begin a new block?
     fn structural_at(&self, j: usize) -> bool {
         let j = self.skip_sp(j);
@@ -462,7 +503,7 @@ impl<'a> P<'a> {
             return true;
         }
         if self.b[j] == b'%' {
-            return true;
+            return self.after_comments(j).is_none();
         }
         if self.starts(j, "\\begin{") || self.starts(j, "\\end{") || self.starts_cmd(j, "item") || self.starts(j, "\\[") {
             return true;
@@ -551,7 +592,10 @@ impl<'a> P<'a> {
                     i += 1;
                 }
                 b'%' => {
-                    let k = self.line_end(i).min(lim);
+                    let k = match self.after_comments(i) {
+                        Some(k) if k < lim => k,
+                        _ => self.line_end(i).min(lim),
+                    };
                     tb.flush(&mut out);
                     out.push(atom(&s[i..k], "comment", None));
                     i = k;
@@ -649,7 +693,7 @@ impl<'a> P<'a> {
                                 continue;
                             }
                         }
-                        let (args, k) = self.read_args(je, lim);
+                        let (args, k) = if NO_ARG_LAYOUT.contains(&name) { (vec![], je) } else { self.read_args(je, lim) };
                         let kind = match name {
                             "ce" => Some("ce"),
                             "SI" | "si" | "qty" | "unit" | "num" | "ang" | "SIrange" | "numrange" => Some("si"),
@@ -855,20 +899,34 @@ pub fn parse(s: &str) -> Vec<Block> {
                 }
                 let mut k = ne + 1;
                 let mut opt = None;
+                let mut args: Vec<EnvArg> = vec![];
+                let arg = |opt: bool, a: usize, e: usize| EnvArg { opt, s: a, e, v: s[a..e].to_string() };
+                let takes_args = !NO_ARG_ENVS.contains(&name.as_str());
                 loop {
+                    // `\begin{env}{a}%` with the next argument on the following line
+                    if takes_args && !args.is_empty() && k < n && b[k] == b'%' {
+                        let j = p.skip_sp(p.after_line(k));
+                        if j < n && b[j] == b'{' {
+                            k = j;
+                        }
+                    }
                     if k < n && b[k] == b'[' {
                         match p.match_bracket(k, n) {
                             Some(m) => {
                                 if opt.is_none() {
                                     opt = Some(s[k + 1..m - 1].to_string());
                                 }
+                                args.push(arg(true, k + 1, m - 1));
                                 k = m;
                             }
                             None => break,
                         }
-                    } else if k < n && b[k] == b'{' && BRACE_ARG_ENVS.contains(&name.as_str()) {
+                    } else if k < n && b[k] == b'{' && (takes_args || BRACE_ARG_ENVS.contains(&name.as_str())) {
                         match p.match_brace(k, n) {
-                            Some(m) => k = m,
+                            Some(m) => {
+                                args.push(arg(false, k + 1, m - 1));
+                                k = m;
+                            }
                             None => break,
                         }
                     } else {
@@ -879,6 +937,7 @@ pub fn parse(s: &str) -> Vec<Block> {
                 let mut blk = mk("begin", start, e2, depth);
                 blk.env = name.clone();
                 blk.opt = opt;
+                blk.args = args;
                 out.push(blk);
                 stack.push(name);
                 i = e2;
@@ -1428,6 +1487,32 @@ mod tests {
         roundtrip("\\chapter{A química --- água}\n\nTexto ``aspas'' com 60\\,\\% e $x^2$.\n\\begin{itemize}[nosep]\n\\item Um \\textbf{dois};\n\\item Três\n\\end{itemize}\n");
         roundtrip("\\begin{resolvido}[T]\nA \\estrategia{Aplique os fatores a cada grama} b\n\\resolucao\n(a) x.\\end{resolvido}\n");
         roundtrip("{\\small Dados: TACO (2011), n\\textsuperscript{o}~9}\n% coment\n\\section{X}\\label{a}\n");
+    }
+
+    #[test]
+    fn comment_inside_paragraph() {
+        let s = "Um dois\n% nota\n  % outra\n  tres.\n\nFim % x\n\nA\n% b\n\\section{C}\n";
+        roundtrip(s);
+        let b = parse(s);
+        assert_eq!(flat_text(&b[0].inl), "Um dois tres.");
+        assert_eq!(b.iter().map(|x| x.kind).collect::<Vec<_>>(), ["para", "blank", "para", "blank", "para", "comment", "heading"]);
+    }
+
+    #[test]
+    fn group_after_layout_command() {
+        let s = "\\noindent{\\small Parte I}\\par\\medskip\n";
+        roundtrip(s);
+        assert_eq!(flat_text(&parse(s)[0].inl), "Parte I");
+    }
+
+    #[test]
+    fn env_arguments() {
+        let s = "\\begin{caixa}{Um {t}}%\n{Dois}\nTexto\n\\end{caixa}\n\\begin{center}{\\small a}\\end{center}\n";
+        roundtrip(s);
+        let b = parse(s);
+        assert_eq!(b[0].args.iter().map(|a| a.v.as_str()).collect::<Vec<_>>(), ["Um {t}", "Dois"]);
+        assert_eq!(&s[b[0].args[1].s..b[0].args[1].e], "Dois");
+        assert!(b[3].args.is_empty());
     }
 
     #[test]

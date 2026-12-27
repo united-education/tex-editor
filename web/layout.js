@@ -377,7 +377,7 @@ function openMenu(u, ev) {
   sep();
   add('Page break before', () => op('pagebreak', { pos: r.s, cmd: 'newpage' }));
   add('Duplicate', () => op('dupunit', { s: r.s, e: r.e }));
-  add('Edit code', () => editUnitSource(u));
+  add('Open in source', () => editUnitSource(u));
   add('Delete', () => { if (confirm('Delete this block?')) op('delunit', { s: r.s, e: r.e }); }, 'danger');
   m.hidden = false;
   const x = Math.min(ev.clientX + 6, innerWidth - 250), y = Math.min(ev.clientY, innerHeight - m.offsetHeight - 8);
@@ -391,14 +391,10 @@ function siblingUnit(u, dir) {
   return s;
 }
 
+// the code only exists in the Source panel: open it at this block
 function editUnitSource(u) {
-  const r = unitRange(u);
-  const src = S.blocks.map(b => b.src).join('');
-  modal({
-    title: 'Block code',
-    src: src.slice(r.s, r.e).replace(/\n$/, ''),
-    onOk: v => op('replace', { s: r.s, e: r.e, text: v }),
-  });
+  const id = u.dataset.id ?? u.dataset.begin ?? (u.querySelector('[data-begin], [data-id]') || { dataset: {} }).dataset.begin;
+  openSource(id == null ? null : +id);
 }
 
 // ------------------------------------------------------------- images
@@ -567,10 +563,10 @@ function unitInfo(u) {
   if (c.classList.contains('vsp')) return 'Vertical space';
   if (imageMacro(u)) return 'Image';
   if (c.classList.contains('list')) return 'List';
-  if (c.classList.contains('env')) { const st = S.styles[c.dataset.env] || {}; return 'Box: ' + (st.title || pretty(c.dataset.env)); }
+  if (c.classList.contains('env')) { const st = S.styles[c.dataset.env] || {}; return 'Box: ' + (st.title || st.theorem || pretty(c.dataset.env)); }
   if (c.classList.contains('heading')) return 'Heading';
   if (c.classList.contains('item')) return 'List item';
-  if (c.classList.contains('raw')) { const b = S.blocks[+c.dataset.id]; return b && b.table ? 'Table' : b && b.env ? 'Environment ' + b.env : 'Code'; }
+  if (c.classList.contains('raw')) { const b = S.blocks[+c.dataset.id]; return b && b.table ? 'Table' : b && b.env ? kindName(b.src) : 'Block'; }
   if (c.classList.contains('cmd')) return 'Command';
   return 'Paragraph';
 }
@@ -673,7 +669,7 @@ function paintProps() {
       if (z === size) o.selected = true;
       sel.append(o);
     }
-    sel.title = 'Font size of the whole block (\\begin{small}...)';
+    sel.title = 'Font size of the whole block';
     sel.onchange = () => flushThen(() => setSize(sel.value));
     g.append(sel);
     btn(g, 'A+', 'Larger font in this block', () => setSize(SIZE_ORDER[k + 1])).disabled = k >= SIZE_ORDER.length - 1;
@@ -707,8 +703,8 @@ function paintProps() {
     slider(g, Math.round(parseFloat(img.dataset.w) * 100), 10, 100, v => { if (pic) pic.style.width = v + '%'; }, v => setImageWidth(img, v / 100));
     const meta = JSON.parse(img.dataset.meta);
     const M = S.macros || {};
-    if (meta.name === '\\imagem' && M['\\imagemH']) btn(g, 'Pin here', 'The image stays exactly in this place (\\imagemH)', () => setImageMacro(img, '\\imagemH'));
-    if (meta.name === '\\imagemH' && M['\\imagem'] && !u.closest('.env-b')) btn(g, 'Let it float', 'LaTeX picks the place of the image (\\imagem)', () => setImageMacro(img, '\\imagem'));
+    if (meta.name === '\\imagem' && M['\\imagemH']) btn(g, 'Pin here', 'The image stays exactly in this place', () => setImageMacro(img, '\\imagemH'));
+    if (meta.name === '\\imagemH' && M['\\imagem'] && !u.closest('.env-b')) btn(g, 'Let it float', 'LaTeX picks the place of the image', () => setImageMacro(img, '\\imagem'));
   } else if (row && row === u && row.querySelectorAll(':scope > .col').length === 1) {
     const g = group('Width');
     const cc = row.querySelector(':scope > .col');
@@ -737,7 +733,7 @@ function paintProps() {
   btn(gp, '↓', 'Move down one block (Alt+↓)', () => op('move', { ...R(), to: unitRange(next).e })).disabled = !next;
   btn(gp, '◂ p.', 'Move to the previous page', () => toPage(u, -1)).disabled = !pg || fl;
   btn(gp, 'p. ▸', 'Move to the next page', () => toPage(u, 1)).disabled = !pg || fl;
-  btn(gp, 'New page before', 'Starts a new page before this block (\\newpage)', () => op('pagebreak', { pos: R().s, cmd: 'newpage' }));
+  btn(gp, 'New page before', 'Starts a new page before this block', () => op('pagebreak', { pos: R().s, cmd: 'newpage' }));
 
   // columns
   const gc = group('Columns');
@@ -761,7 +757,7 @@ function paintProps() {
   const gx = group('');
   gx.classList.add('pp-end');
   btn(gx, 'Duplicate', 'Duplicate the block', () => op('dupunit', { ...R() }));
-  btn(gx, 'Code', 'Edit the LaTeX of this block', () => editUnitSource(u));
+  btn(gx, 'Source', 'Open this block in the Source panel', () => editUnitSource(u));
   btn(gx, 'Delete', 'Delete the block (Ctrl+Z undoes)', () => op('delunit', { ...R() })).classList.add('danger');
 }
 
@@ -804,7 +800,7 @@ function onSelKey(e) {
     return;
   }
   // block selected without text (image, table, space, box): Delete removes it
-  const typing = e.target.closest && e.target.closest('[contenteditable="true"], input, textarea, select');
+  const typing = e.target.closest && e.target.closest('[contenteditable="true"], .targ, input, textarea, select');
   if (e.key === 'Delete' && !typing) {
     e.preventDefault();
     const r = unitRange(u);

@@ -60,12 +60,40 @@ function braceArgs(src) {
   return out;
 }
 
+// siunitx inside a formula, which KaTeX doesn't know: \SI{10}{\metre} -> \text{10 m}
+function siInMath(tex) {
+  const re = /\\(SIrange|numrange|SI|si|qty|unit|num|ang)(?![a-zA-Z])\s*(?:\[[^\]]*\])?/g;
+  let out = '', at = 0, m;
+  while ((m = re.exec(tex))) {
+    let k = re.lastIndex, src = '\\' + m[1];
+    for (let n = { SIrange: 3, numrange: 2, SI: 2, qty: 2 }[m[1]] || 1; n && tex[k] === '{'; n--) {
+      const e = tvClose(tex, k);
+      if (e < 0) break;
+      src += tex.slice(k, e + 1); k = e + 1;
+    }
+    out += tex.slice(at, m.index) + `\\text{${siText(src).replace(/%/g, '\\%')}}`;
+    at = re.lastIndex = k;
+  }
+  return out + tex.slice(at);
+}
+let kmacros = null, kmacrosOf = null;
+function mathMacros() {
+  if (kmacrosOf !== S.styles) {
+    kmacrosOf = S.styles;
+    kmacros = { ...KMACROS };
+    for (const [k, d] of Object.entries(tvDefs())) if (d.opt == null && !/\\(par|begin|if|SI|qty)\b/.test(d.body)) kmacros[k] = d.body;
+  }
+  return { ...kmacros };
+}
 function katexInto(node, tex, display) {
-  if (!window.katex) { node.textContent = tex; return; }
+  const plain = () => { node.textContent = tex.replace(/\\[a-zA-Z]+|\\./g, ' ').replace(/[{}$]/g, '').trim(); };
+  if (!window.katex) { plain(); return false; }
   try {
-    katex.render(tex, node, { displayMode: display, throwOnError: true, strict: 'ignore', macros: { ...KMACROS } });
+    katex.render(siInMath(tex), node, { displayMode: display, throwOnError: true, strict: 'ignore', macros: mathMacros() });
+    return true;
   } catch (e) {
-    node.textContent = tex; node.classList.add('err'); node.title = e.message;
+    plain(); node.classList.add('err'); node.title = 'This formula could not be drawn here. The PDF shows it as compiled.';
+    return false;
   }
 }
 function stripMath(src) {
@@ -79,26 +107,41 @@ const UNITS = {
   second: 's', litre: 'L', liter: 'L', mole: 'mol', milli: 'm', micro: 'µ', per: '/',
   squared: '²', cubed: '³', joule: 'J', kelvin: 'K', hour: 'h', minute: 'min', calorie: 'cal',
   watt: 'W', volt: 'V', ampere: 'A', newton: 'N', pascal: 'Pa', hertz: 'Hz', mega: 'M', giga: 'G',
-  centi: 'c', nano: 'n', ohm: 'Ω', tonne: 't', day: 'd',
+  centi: 'c', nano: 'n', ohm: 'Ω', tonne: 't', day: 'd', pico: 'p', femto: 'f', deci: 'd', hecto: 'h', deca: 'da', tera: 'T',
+  coulomb: 'C', farad: 'F', tesla: 'T', weber: 'Wb', henry: 'H', siemens: 'S', kilogram: 'kg', candela: 'cd', lumen: 'lm', lux: 'lx',
+  electronvolt: 'eV', bar: 'bar', becquerel: 'Bq', hectare: 'ha', dalton: 'Da', degreeCelsius: '°C', angstrom: 'Å', arcminute: '′', arcsecond: '″',
 };
 function unitText(u) {
   // \, \; \: \! are thin spaces: they don't show up as text in the PDF
   return u.replace(/\\[,;:! ]/g, ' ').replace(/\\([a-zA-Z]+)/g, (m, n) => UNITS[n] ?? n).replace(/[{}~]/g, '').replace(/[ \t\n]+/g, '');
 }
+const SUP = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+function siNum(n) { return n.replace(/\{,\}/g, ',').replace(/e([+-]?\d+)$/i, (m, x) => ' × 10' + [...x.replace('+', '')].map(c => SUP[c]).join('')).replace(/^ × /, ''); }
 function siText(src) {
   const name = (src.match(/^\\([a-zA-Z]+)/) || [])[1];
   const a = braceArgs(src);
   if (name === 'si' || name === 'unit') return unitText(a[0] || '');
-  if (name === 'num') return a[0] || '';
+  if (name === 'num') return siNum(a[0] || '');
   if (name === 'ang') return (a[0] || '') + '°';
   if (name === 'SIrange' || name === 'numrange') return `${a[0]}–${a[1]} ${unitText(a[2] || '')}`;
   const u = unitText(a[1] || '');
-  return (a[0] || '') + (u === '%' || u === '°' ? ' ' : ' ') + u;
+  return siNum(a[0] || '') + (u === '%' || u === '°' ? ' ' : ' ') + u;
 }
 
 // ------------------------------------------------------------- rendering
+// \small, \bfseries, \color{x}... change what comes after them, up to the end of
+// the group: the rest goes in a styled span (which readInl looks through)
+const DECL_RE = /^\\(tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|bfseries|mdseries|itshape|upshape|scshape|normalfont|sffamily|ttfamily|rmfamily|color|fontsize|hfill)(?![a-zA-Z])/;
 function renderInl(nodes, parent) {
-  for (const n of nodes || []) parent.append(renderNode(n));
+  let cur = parent;
+  for (const n of nodes || []) {
+    cur.append(renderNode(n));
+    if (n.t !== 'atom' || !DECL_RE.test(n.src)) continue;
+    const sp = el('span', 'decl-run');
+    if (/^\\hfill/.test(n.src)) sp.classList.add('tv-right'); else applyDecls(sp, n.src);
+    cur.append(sp);
+    cur = sp;
+  }
 }
 function renderNode(n) {
   switch (n.t) {
@@ -112,11 +155,6 @@ function renderNode(n) {
     }
     case 'group': {
       const e = el('span', 'grp');
-      const first = (n.c || []).find(x => x.t !== 'text' || x.v.trim());
-      if (first && first.t === 'atom') {
-        const m = first.src.match(/^\\(small|footnotesize|large|Large)\b/);
-        if (m) e.classList.add('sz-' + m[1]);
-      }
       renderInl(n.c, e);
       return e;
     }
@@ -143,28 +181,11 @@ function renderMacro(n) {
   // each text argument keeps its field index (data-ai), which doesn't change
   // even if another argument comes before it (e.g. an image's optional width)
   e.dataset.meta = JSON.stringify({ name: n.name, args: n.args.map((a, k) => (a.c ? { text: true, ai: k } : { opt: a.opt, raw: a.raw })) });
-  const label = el('span', 'mname', n.name.slice(1));
-  e.append(label);
-  // preamble command that opens its own paragraph (\estrategia, \dica...): drawn as in the PDF
-  const look = (S.styles || {})[n.name];
-  if (look && look.block) {
-    e.classList.add('mblock');
-    if (look.small) e.style.fontSize = '0.913em';
-    if (look.footnote) e.style.fontSize = '0.822em';
-    if (look.italic) e.style.fontStyle = 'italic';
-    if (look.color) e.style.color = look.color;
-    if (look.vbefore) e.style.marginTop = `calc(${look.vbefore} * var(--pt, 1.33px))`;
-    if (look.vafter) e.style.marginBottom = `calc(${look.vafter} * var(--pt, 1.33px))`;
-    if (look.chip) {
-      const c = el('span', 'mchip', look.chip);
-      if (look.chipbg) c.style.background = look.chipbg;
-      if (look.chipfg) c.style.color = look.chipfg;
-      e.append(c);
-    }
-  }
+  e.append(el('span', 'mname', n.name.slice(1)));
   const M = (S.macros || {})[n.name];
   const mand = n.args.filter(a => !a.opt);
   const fileArg = M && M.id != null ? mand[M.id] : n.args.find(a => !a.opt && a.raw != null);
+  if (!M) return drawMacro(e, n);
   if (fileArg && fileArg.raw != null && (M || /imag|fig|graphic/i.test(n.name)) && /^[\w./-]+$/.test(fileArg.raw.trim())) {
     const img = el('img', 'mimg');
     img.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(fileArg.raw.trim())}`;
@@ -203,12 +224,14 @@ function renderMacro(n) {
         if (sty.caption) {
           s.classList.add('mcap');
           const key = figKey(n, M);
-          const pre = el('span', 'noread capname', `Figura ${figNumber(key)}: `);
+          const pre = el('span', 'noread capname');
+          pre.append(capLabel('Figura', key));
           pre.dataset.key = key;
           pre.contentEditable = 'false';
           // like \caption: centered if it fits on one line, otherwise justified
           const cw = el('span', 'capwrap');
           cw.append(pre, s);
+          if (!sty.size) capStyle(cw);
           renderInl(a.c, s);
           e.append(cw);
           return;
@@ -218,10 +241,42 @@ function renderMacro(n) {
       e.append(s);
     } else {
       const r = el('span', 'mraw', a.opt ? `[${a.raw}]` : a.raw);
-      r.title = 'Click to edit the code';
       e.append(r);
     }
   });
+  return e;
+}
+// any other macro: its definition drawn as printed, with the text arguments editable
+function drawMacro(e, n) {
+  e.classList.add('tv');
+  const slot = (k, again) => {
+    const a = n.args[k];
+    const s = el('span', again ? '' : 'marg');
+    if (!again) { s.contentEditable = 'true'; s.dataset.ai = k; }
+    renderInl(a.c, s);
+    return s;
+  };
+  if (n.name === '\\footnote') {
+    // the number in the text; the note itself opens on click
+    e.classList.add('fnote');
+    e.append(el('sup', 'fn-n'));
+    n.args.forEach((a, k) => { if (a.c) e.append(slot(k)); });
+    return e;
+  }
+  const src = n.name + n.args.map((a, k) => (a.opt ? `[${a.raw}]` : `{${a.c ? slotTex(k) : a.raw}}`)).join('');
+  const body = el('span', 'tv-body');
+  const r = texInto(body, src, { slot });
+  const texts = n.args.map((a, k) => (a.c ? String(k) : null)).filter(k => k != null);
+  if (r.bad && texts.some(k => !r.used.has(k))) {
+    body.textContent = '';
+    for (const k of texts) body.append(slot(k));
+  } else {
+    // an argument the macro doesn't print must not get lost when reading back
+    for (const k of texts) if (!r.used.has(k)) { const h = slot(k); h.classList.add('mhide'); body.append(h); }
+  }
+  if (r.par) e.classList.add('mblock');
+  if (n.name.slice(1) in TV_SILENT) e.classList.add('silent');
+  e.append(body);
   return e;
 }
 function renderAtom(a) {
@@ -235,46 +290,33 @@ function renderAtom(a) {
 }
 function paintAtom(s) {
   const src = s.dataset.src, kind = s.dataset.kind;
-  s.textContent = ''; s.classList.remove('err'); s.title = src.length < 300 ? src : '';
+  s.textContent = ''; s.classList.remove('err', 'silent'); delete s.dataset.bad;
+  // drawn as printed; what prints nothing disappears (¶ shows its code)
+  const draw = () => {
+    const r = texInto(s, src);
+    if (r.bad) s.dataset.bad = '1';
+    if (!r.visible) { s.textContent = src.trim(); s.classList.add('silent'); }
+    if (r.par) s.classList.add('ablock');
+  };
   switch (kind) {
     case 'math': katexInto(s, stripMath(src), false); break;
     case 'dmath': katexInto(s, stripMath(src), true); break;
     case 'ce': katexInto(s, src, false); break;
     case 'si': s.textContent = siText(src); break;
     case 'sym': s.textContent = s.dataset.d; break;
-    case 'br': s.append('↵', document.createElement('br')); break;
-    case 'ref': {
-      const m = src.match(/^\\([a-zA-Z]+)/); const a = braceArgs(src);
-      s.textContent = m && m[1].startsWith('cite') ? `[${a[0]}]` : (a[a.length - 1] || src);
+    case 'br': s.append(document.createElement('br')); break;
+    case 'env': {
+      const r = texInto(s, src);
+      if (r.bad) { s.dataset.bad = '1'; s.textContent = ''; s.append(el('span', 'pdf-wait', kindName(src))); }
       break;
     }
-    case 'img': {
-      const a = braceArgs(src);
-      const img = el('img'); img.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent((a[0] || '').trim())}`;
-      img.onerror = () => { s.textContent = src; };
-      s.append(img); break;
-    }
-    case 'env': s.textContent = src.split('\n')[0].slice(0, 60) + (src.length > 60 ? '…' : ''); break;
-    case 'cmd': {
-      // \resolucao (no argument, opens a labeled paragraph): as in the PDF
-      const nm = (src.match(/^\\[a-zA-Z]+/) || [''])[0];
-      const look = (S.styles || {})[nm];
-      if (look && look.block) {
-        s.classList.add('ablock');
-        const c = el('span', 'mchip', look.chip || nm.slice(1));
-        if (look.chipbg) c.style.background = look.chipbg;
-        if (look.chipfg) c.style.color = look.chipfg;
-        if (look.small) s.style.fontSize = '0.913em';
-        s.append(c);
-      } else s.textContent = src.trim();
-      break;
-    }
+    case 'ref': case 'cmd': case 'img': draw(); break;
     default: s.textContent = src;
   }
 }
 
 function listMarker(list, n) {
-  const env = list.dataset.env, opt = list.dataset.opt || '';
+  const env = list.dataset.kind || list.dataset.env, opt = list.dataset.opt || '';
   if (env === 'itemize' || env === 'compactitem') return list.dataset.depth % 2 ? '–' : '•';
   if (env === 'description') return '';
   const m = opt.match(/label\s*=\s*\{?([^,\]}]*\\(Alph|alph|roman|Roman|arabic)\*[^,\]}]*)\}?/);
@@ -289,14 +331,63 @@ function listMarker(list, n) {
   return pre + f + post;
 }
 
+// the space between two commands that open their own paragraph isn't printed
+function tidyGaps(e) {
+  const block = x => x && x.nodeType === 1 && (x.classList.contains('mblock') || x.classList.contains('ablock') || x.classList.contains('k-dmath'));
+  for (const t of [...e.childNodes]) {
+    if (t.nodeType !== 3 || t.data.trim() || !(block(t.previousSibling) || block(t.nextSibling))) continue;
+    const g = el('span', 'decl-run gap');
+    t.before(g);
+    g.append(t);
+  }
+}
+
+// anything the user can type into or that is drawn right in the text?
+function hasText(nodes) {
+  return (nodes || []).some(n => (n.t === 'text' ? n.v.trim() : n.t === 'macro' ? !(n.name.slice(1) in TV_SILENT) : n.t === 'atom' ? !['cmd', 'env', 'layout', 'comment', 'br'].includes(n.kind) : hasText(n.c)));
+}
+// what a block is, in words (never its code)
+function kindName(src) {
+  if (/\\begin\{(tabular|tabularx|longtable|xltabular|table)/.test(src)) return 'Table';
+  if (/\\begin\{(tikzpicture|picture|circuitikz|forest)|\\tikz/.test(src)) return 'Drawing';
+  if (/\\begin\{figure/.test(src)) return 'Figure';
+  if (/\\begin\{(verbatim|Verbatim|lstlisting|minted)/.test(src)) return 'Code listing';
+  if (/\\tableofcontents/.test(src)) return 'Table of contents';
+  if (/\\maketitle/.test(src)) return 'Title';
+  if (/\\(print)?bibliography/.test(src)) return 'Bibliography';
+  return 'Block';
+}
+// shows the block as it is in the compiled PDF; until there is one, `other`
+function fromPdf(w, b, other) {
+  w.dataset.crop = b.id;
+  w._other = other;
+  if (!drawCrop(w, b)) other();
+}
+// \maketitle of the standard classes, from \title, \author and \date
+function drawTitle(w) {
+  const src = S.blocks.filter(x => x.kind !== 'comment').map(x => x.src).join('');
+  const get = c => { const m = src.match(new RegExp('\\\\' + c + '\\s*(?=\\{)')); if (!m) return null; const i = m.index + m[0].length, e = tvClose(src, i); return e < 0 ? null : src.slice(i + 1, e); };
+  const t = get('title');
+  if (t == null) return false;
+  const f = el('div', 'doc-title');
+  for (const [c, v] of [['dt-t', t], ['dt-a', get('author')], ['dt-d', get('date')]]) {
+    if (v == null) continue;
+    const d = el('div', c);
+    if (!texInto(d, v).bad) f.append(d);
+  }
+  w.append(f);
+  return true;
+}
+function waiting(w, b) { w.append(el('div', 'pdf-wait', kindName(b.src) + ' · compile to see it here')); }
+
 function textBlock(b) {
   const tag = b.kind === 'heading' ? 'h' + Math.min(Math.max(b.level, 1), 5) : b.kind === 'item' ? 'div' : 'p';
   const e = el(tag, 'blk ' + b.kind);
   e.dataset.id = b.id;
   if (b.locked) {
     e.classList.add('locked');
-    e.textContent = b.src;
-    e.title = 'This passage could not be parsed safely. Click to edit the code.';
+    e.title = 'Double-click to edit this passage in the source.';
+    fromPdf(e, b, () => { texInto(e, b.src); });
     return e;
   }
   if (b.kind === 'heading' && b.env.endsWith('*')) e.classList.add('star');
@@ -306,6 +397,7 @@ function textBlock(b) {
     const tf = (S.styles || {})['#' + b.env.replace(/\*$/, '')];
     if (tf) {
       e.classList.add('tf');
+      if (tf.before != null) { e.style.setProperty('--hb', tf.before); e.style.setProperty('--ha', tf.after); e.classList.add('sp'); }
       if (tf.size) e.style.setProperty('--hsize', { Huge: 2.272, huge: 1.894, LARGE: 1.578, Large: 1.315, large: 1.096, normalsize: 1, small: 0.913 }[tf.size] + 'em');
       if (tf.color) e.style.color = tf.color;
       if (tf.bold === false) e.style.fontWeight = '400';
@@ -316,7 +408,18 @@ function textBlock(b) {
   if (first && first.t === 'atom' && /^\\noindent\b/.test(first.src)) e.classList.add('noind');
   e.contentEditable = 'true';
   renderInl(b.inl, e);
-  if (b.inl && b.inl.length === 1 && b.inl[0].t === 'macro') e.firstChild.classList.add('solo');
+  tidyGaps(e);
+  if (b.inl && b.inl.length === 1 && b.inl[0].t === 'macro' && !e.firstChild.classList.contains('tv')) e.firstChild.classList.add('solo');
+  if (b.kind === 'para' && !hasText(b.inl)) {
+    // only commands: cut out of the PDF if they draw something, else nothing to show
+    if (e.querySelector('.atom[data-bad]')) {
+      const w = el('div', 'raw');
+      w.dataset.id = b.id;
+      fromPdf(w, b, () => { w.classList.add('silent'); });
+      return w;
+    }
+    if (!e.querySelector('.atom:not(.silent):not(.k-layout):not(.k-comment)')) e.classList.add('silent');
+  }
   return e;
 }
 
@@ -325,22 +428,27 @@ const DECL_SIZE = { tiny: 0.548, scriptsize: 0.73, footnotesize: 0.822, small: 0
 const DECL_ALIGN = { raggedright: 'left', centering: 'center', raggedleft: 'right' };
 
 function envBox(b) {
-  if (LISTS.includes(b.env)) {
+  const newlist = S.styles['#newlist:' + b.env];
+  if (LISTS.includes(b.env) || newlist) {
     const l = el('div', 'list ' + b.env);
     l.dataset.env = b.env; l.dataset.opt = b.opt || ''; l.dataset.count = 0; l.dataset.begin = b.id;
     // list spacing (pt), as in enumitem/LaTeX: 11pt body -> topsep 9, itemsep+parsep 9
-    const o = b.opt || '';
+    if (newlist) l.dataset.kind = newlist;
+    const o = [S.styles['#list:*'], S.styles['#list:' + b.env], b.opt].filter(Boolean).join(',');
+    if (!b.opt) l.dataset.opt = S.styles['#list:' + b.env] || '';
+    const last = re => { const m = [...o.matchAll(re)].pop(); return m && parseFloat(m[1]); };
+    const lm = last(/leftmargin\s*=\s*([\d.]+)em/g);
+    if (lm != null) l.style.setProperty('--lm', lm + 'em');
     let top = 9, gap = 9;
     if (/\bnosep\b/.test(o)) { top = 0; gap = 0; } else if (/\bnoitemsep\b/.test(o)) gap = 0;
-    const is = o.match(/itemsep\s*=\s*([\d.]+)pt/);
-    if (is) gap = parseFloat(is[1]) + (/\bnosep\b/.test(o) ? 0 : 4.5);
-    const ts = o.match(/topsep\s*=\s*([\d.]+)pt/);
-    if (ts) top = parseFloat(ts[1]);
+    const is = last(/itemsep\s*=\s*([\d.]+)pt/g), ps = last(/parsep\s*=\s*([\d.]+)pt/g), ts = last(/topsep\s*=\s*([\d.]+)pt/g);
+    if (is != null) gap = is + (ps ?? (/\bnosep\b/.test(o) ? 0 : 4.5));
+    if (ts != null) top = ts;
     l.style.setProperty('--topsep', top);
     l.style.setProperty('--itemgap', gap);
     return { wrap: l, body: l };
   }
-  const st = S.styles[b.env] || {};
+  const st = S.styles[b.env] || inlineStyle(b) || {};
   const w = el('div', 'env');
   w.dataset.env = b.env;
   w.dataset.begin = b.id;
@@ -365,10 +473,7 @@ function envBox(b) {
       '--bskip': st.before_skip ?? 4.1, '--askip': st.after_skip ?? 4.1,
     };
     for (const [k, v] of Object.entries(vars)) w.style.setProperty(k, v);
-    if (st.titlesize) w.style.setProperty('--tsize', DECL_SIZE[st.titlesize] + 'em');
   }
-  if (st.italic) w.classList.add('italic');
-  if (st.small) w.classList.add('small');
   const known = Object.keys(st).length > 0;
   if (!known && (DECL_SIZE[b.env] || DECL_ALIGN[b.env])) {
     // \begin{small}, \begin{centering}...: only changes the font size or alignment of its contents
@@ -382,38 +487,87 @@ function envBox(b) {
   }
   const h = el('div', 'env-h');
   h.contentEditable = 'false';
-  const title = st.title || pretty(b.env);
-  h.append(el('span', '', title + (b.opt ? ' — ' + b.opt : '')));
+  const title = el('span', 'env-t');
+  const tex = st.tcb ? st.titletex : st.theorem ? `{\\bfseries ${st.theorem}}` : null;
+  if (tex != null) envTitle(title, tex, st, b);
+  h.append(title);
   h.append(el('span', 'envname', b.env));
+  // \newenvironment that isn't a box but prints its arguments: \textbf{#1}\par
+  const op0 = !known && b.args && b.args.length && (S.styles['#envs'] || {})[b.env];
+  if (op0) {
+    envTitle(title, op0.body.replace(/\\begin\{[^}]*\}(\[[^\]]*\]|\{[^{}]*\})*/g, ''), op0, b);
+    if (title.textContent.trim()) h.classList.add('opening');
+  }
+  if (tex == null && !h.classList.contains('opening')) h.classList.add('notitle');
+  if (st.fonttitle) applyDecls(title, st.fonttitle);
   h.dataset.id = b.id;
-  h.title = 'Click to edit the environment header';
   const body = el('div', 'env-b');
   if (w.dataset.decl) {
     if (DECL_SIZE[b.env]) body.style.fontSize = DECL_SIZE[b.env] + 'em';
     if (DECL_ALIGN[b.env]) { body.style.textAlign = DECL_ALIGN[b.env]; body.classList.add('noindent', 'aligned'); }
   }
+  if (st.fontupper) applyDecls(body, st.fontupper);
+  if (!known) w.classList.add('plain');
+  // fixed text of the box, before and after what is typed in it
+  if (st.list) body.dataset.kind = st.list;
+  for (const [k, pos] of [['before_upper', 0], ['after_upper', 1]]) {
+    if (!st[k]) continue;
+    const list = st[k].match(/^\\begin\{([^}]*)\}/);
+    if (list) { body.dataset.kind = S.styles['#newlist:' + list[1]] || list[1]; continue; }
+    const x = tvExpand({ n: st.nargs || 0, opt: st.optarg, body: st[k] }, b.args || []);
+    const e = el('span', 'env-fixed noread pgx-keep');
+    e.contentEditable = 'false';
+    if (x && texInto(e, x.tex).visible) { if (pos) body._after = e; else body.append(e); }
+  }
   w.append(h, body);
   return { wrap: w, body };
+}
+
+// title of a box, with its argument typed right there when it is plain text
+// \begin{tcolorbox}[options in the text]
+function inlineStyle(b) {
+  if (b.env !== 'tcolorbox') return null;
+  const o = b.args && b.args.find(a => a.opt);
+  return (S.styles['#inline'] || {})[o ? o.v : ''] || null;
+}
+function envTitle(node, tex, st, b) {
+  const args = (b.args || []).map((a, k) => ({ ...a, v: /[\\{}$%#&~^_`]/.test(a.v) || !a.v.trim() ? a.v : slotTex(k) }));
+  const x = tvExpand({ n: st.nargs || 0, opt: st.optarg, body: tex }, args);
+  if (!x) return;
+  texInto(node, x.tex, {
+    slot: (k, again) => {
+      const a = b.args[k];
+      const e = el('span', again ? '' : 'targ', a.v);
+      if (!again) { e.contentEditable = 'plaintext-only'; e.spellcheck = false; e.dataset.k = k; }
+      return e;
+    },
+  });
+}
+function commitTitle(t) {
+  const h = t.closest('.env-h'), b = h && S.blocks[+h.dataset.id], a = b && b.args && b.args[+t.dataset.k];
+  const v = t.textContent.replace(/\s+/g, ' ').trim();
+  if (!a || v === a.v.replace(/\s+/g, ' ').trim()) return;
+  // offsets are in bytes
+  const by = new TextEncoder().encode(b.src), dec = new TextDecoder();
+  const src = dec.decode(by.slice(0, a.s - b.start)) + v.replace(/\\/g, '\\textbackslash{}').replace(/[%&#_$]/g, '\\$&') + dec.decode(by.slice(a.e - b.start));
+  op('raw', { id: b.id, src });
 }
 
 function rawBlock(b) {
   const w = el('div', 'raw ' + b.kind);
   w.dataset.id = b.id;
-  w.title = 'Click to edit the code';
   if (b.kind === 'math') {
     const m = el('div');
     const src = b.src.trim();
-    katexInto(m, src.startsWith('\\[') || src.startsWith('$$') ? stripMath(src) : src, true);
+    if (!katexInto(m, src.startsWith('\\[') || src.startsWith('$$') ? stripMath(src) : src.replace(/\\label\{[^}]*\}/g, ''), true)) { fromPdf(w, b, () => w.append(m)); return w; }
     w.append(m);
     return w;
   }
-  if (b.target && !b.table) {
-    const img = el('img');
-    img.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(b.target.trim())}`;
-    img.onerror = () => img.remove();
-    w.append(img);
-  }
-  if (b.table) {
+  const html = () => {
+    const f = el('div', 'figbody');
+    const cap = /^table/.test(b.env) ? 'Tabela' : 'Figura';
+    if (b.env !== 'verbatim' && !texInto(f, b.src, { capname: cap }).bad) { w.append(f); return; }
+    if (!b.table) { waiting(w, b); return; }
     const t = el('table');
     for (const row of b.table) {
       const tr = el('tr');
@@ -427,11 +581,12 @@ function rawBlock(b) {
       t.append(tr);
     }
     w.append(t);
-    w.append(el('span', 'tag', b.env || 'table'));
-    return w;
-  }
-  w.append(el('pre', '', b.src.replace(/\n+$/, '')));
-  if (b.env) w.append(el('span', 'tag', b.env));
+  };
+  // pictures come from their files (the PDF is compiled with them as empty frames)
+  if (/\\includegraphics/.test(b.src)) {
+    const f = el('div');
+    if (texInto(f, b.src).bad && !b.table) fromPdf(w, b, () => waiting(w, b)); else html();
+  } else fromPdf(w, b, html);
   return w;
 }
 
@@ -440,6 +595,7 @@ function renderDoc(focus) {
   const doc = $('#doc');
   const top = doc.scrollTop;
   page.textContent = '';
+  keyBlocks();
   const stack = [page];
   for (const b of S.blocks) {
     const cur = stack[stack.length - 1];
@@ -460,6 +616,9 @@ function renderDoc(focus) {
           cur.dataset.count = +cur.dataset.count + 1;
           cur.dataset.depth = stack.filter(x => x.classList && x.classList.contains('list')).length - 1;
           e.dataset.marker = b.opt != null ? b.opt : listMarker(cur, +cur.dataset.count);
+        } else if (b.kind === 'item' && cur.dataset.kind) {
+          cur.dataset.count = +(cur.dataset.count || 0) + 1;
+          e.dataset.marker = cur.dataset.kind === 'enumerate' ? cur.dataset.count + '.' : '•';
         }
         cur.append(e);
         break;
@@ -467,6 +626,7 @@ function renderDoc(focus) {
       case 'begin': { const { wrap, body } = envBox(b); cur.append(wrap); stack.push(body); break; }
       case 'end': if (stack.length > 1) {
         const body = stack.pop();
+        if (body._after) body.append(body._after);
         const w = body.classList.contains('list') ? body : body.parentElement;
         w.dataset.end = b.id;
       } break;
@@ -477,13 +637,25 @@ function renderDoc(focus) {
         if (/^\\(newpage|clearpage|cleardoublepage|pagebreak)\b/.test(b.src.trim())) {
           c.classList.add('pbreak');
           c.append(el('span', 'pb-label', 'Page break'));
-        }
-        c.append(el('span', '', b.src.trim().split('\n')[0]));
-        if (b.target) {
-          const o = el('button', 'tb wide open', 'Open ' + b.target.split('/').pop());
-          o.onclick = ev => { ev.stopPropagation(); openFile(b.target); };
-          c.append(o);
-        }
+        } else if (b.env === 'input' || b.env === 'include') {
+          c.classList.add('incl');
+          c.append(el('span', '', (b.target || braceArgs(b.src)[0] || '').split('/').pop().replace(/\.tex$/, '')));
+          if (b.target) {
+            const o = el('button', 'tb wide open', 'Open');
+            o.onclick = ev => { ev.stopPropagation(); openFile(b.target); };
+            c.append(o);
+          }
+        } else if (/^\\(maketitle|tableofcontents|listof\w+|printbibliography|bibliography|printindex)\b/.test(b.src.trim())) {
+          c.className = 'raw';
+          fromPdf(c, b, () => {
+            const title = /^\\maketitle/.test(b.src.trim());
+            const nx = title && S.blocks.slice(b.id + 1).find(x => x.kind !== 'blank' && x.kind !== 'comment');
+            // the cut-out of the table of contents already has the title
+            if (nx && /^\\tableofcontents/.test(nx.src.trim()) && (PG.crops.get(nx.key) || []).length) c.classList.add('silent');
+            else if (!title || !drawTitle(c)) waiting(c, b);
+          });
+        } else c.classList.add('setup'); // settings: nothing printed
+        c.append(el('span', 'codesrc', b.src.trim().split('\n')[0]));
         cur.append(c);
         break;
       }
@@ -558,9 +730,15 @@ function spacerBlock(b) {
   e.contentEditable = 'false';
   e.style.height = `calc(${Math.max(0, sp.lines).toFixed(3)} * var(--bs))`;
   if (sp.lines < 0) e.classList.add('neg');
-  e.title = 'Vertical space (' + b.src.trim() + '). Drag the bottom edge to resize; click to select.';
+  e.title = 'Vertical space. Drag the bottom edge to resize; click to select.';
   e.append(el('span', 'vsp-l', (sp.lines < 0 ? 'shrink ' : '↕ ') + linesLabel(Math.abs(sp.lines))), el('div', 'vsp-h'));
   return e;
+}
+
+// identifies a block by its source (ids change when blocks are added or removed)
+function keyBlocks() {
+  const seen = new Map();
+  for (const b of S.blocks) { const k = b.src.trim(), n = seen.get(k) || 0; seen.set(k, n + 1); b.key = n + '\n' + k; }
 }
 
 function isGlue(b) {
@@ -581,6 +759,16 @@ function fitFont() {
 }
 window.addEventListener('resize', fitFont);
 document.addEventListener('DOMContentLoaded', () => { fitFont(); new ResizeObserver(fitFont).observe($('#doc')); });
+// The properties bar may take a second line when a block is selected. The text
+// must stay under the mouse, or the click that selected it lands somewhere else.
+document.addEventListener('DOMContentLoaded', () => {
+  let h = $('#props').offsetHeight;
+  new ResizeObserver(() => {
+    const n = $('#props').offsetHeight;
+    if (n !== h) $('#doc').scrollTop += n - h;
+    h = n;
+  }).observe($('#props'));
+});
 
 function replaceBlock(id) {
   const old = $(`#page .blk[data-id="${id}"]`);
@@ -674,7 +862,7 @@ function readInl(node, out = []) {
       const args = meta.args.map((a, k) => {
         if (!a.text) return { opt: !!a.opt, raw: a.raw };
         const ai = a.ai ?? k;
-        const s = c.querySelector(`:scope > .marg[data-ai="${ai}"], :scope > .capwrap > .marg[data-ai="${ai}"]`);
+        const s = [...c.querySelectorAll(`.marg[data-ai="${ai}"]`)].find(x => x.closest('.macro') === c);
         return { opt: false, c: s ? readInl(s, []) : [] };
       });
       out.push({ t: 'macro', name: meta.name, args });
@@ -923,6 +1111,7 @@ function onKeyDown(e) {
   if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo('undo'); return; }
   if (mod && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); undo('redo'); return; }
   if (!$('#modal').hidden) return;
+  if (e.target.closest && e.target.closest('.targ')) { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } return; }
   const blk = e.target.closest && e.target.closest('#page .blk');
   if (!blk) return;
   if (mod && e.key.toLowerCase() === 'a') {
@@ -1028,7 +1217,7 @@ function flushThen(fn) {
 }
 
 function onBeforeInput(e) {
-  if (!e.target.closest || !e.target.closest('#page')) return;
+  if (!e.target.closest || !e.target.closest('#page') || e.target.closest('.targ')) return;
   if (spansBlocks()) { e.preventDefault(); return; }
   if (S.busy) {
     e.preventDefault();
@@ -1098,7 +1287,7 @@ function format(cmd) {
 }
 
 // --------------------------------------------------------- atoms/modal
-function modal({ title, src, preview, del, onOk, onDel, readOnlyHtml, form, okText }) {
+function modal({ title, src, preview, del, onOk, onDel, onClose, readOnlyHtml, form, okText }) {
   const m = $('#modal'), ta = $('#m-src'), pv = $('#m-prev');
   $('#m-title').textContent = title;
   $('#m-del').hidden = !del;
@@ -1121,7 +1310,7 @@ function modal({ title, src, preview, del, onOk, onDel, readOnlyHtml, form, okTe
   paint();
   m.hidden = false;
   if (form) { const f = form.querySelector("input[type=text]"); if (f) { f.focus(); f.select(); } } else if (!readOnlyHtml) { ta.focus(); }
-  const close = () => { m.hidden = true; ta.oninput = null; document.removeEventListener('keydown', key, true); };
+  const close = () => { m.hidden = true; if (onClose) onClose(); ta.oninput = null; document.removeEventListener('keydown', key, true); };
   const ok = () => { close(); onOk && onOk(ta.value); };
   const key = ev => {
     if (ev.key === 'Escape') { ev.preventDefault(); close(); }
@@ -1133,41 +1322,72 @@ function modal({ title, src, preview, del, onOk, onDel, readOnlyHtml, form, okTe
   $('#m-del').onclick = () => { close(); onDel && onDel(); };
 }
 
-function previewFor(kind) {
-  if (kind === 'math' || kind === 'dmath') return (v, d) => katexInto(d, stripMath(v.trim()), kind === 'dmath');
-  if (kind === 'ce') return (v, d) => katexInto(d, v, false);
-  if (kind === 'si') return (v, d) => (d.textContent = siText(v));
-  return null;
+// ---- formulas: a visual editor (MathLive), no code to type
+let mathReady = null;
+function mathlive() {
+  mathReady = mathReady || new Promise((ok, no) => {
+    const base = 'https://cdn.jsdelivr.net/npm/mathlive@0.105.3/';
+    const sc = el('script');
+    sc.src = base + 'mathlive.min.js';
+    sc.onload = () => { MathfieldElement.fontsDirectory = base + 'fonts'; MathfieldElement.soundsDirectory = null; ok(); };
+    sc.onerror = () => { mathReady = null; no(new Error('The formula editor failed to load (no internet?)')); };
+    document.head.append(sc);
+  });
+  return mathReady;
+}
+// splits "$x$", "\\[x\\]", "\\ce{x}", "\\begin{equation}x\\end{equation}" into [open, x, close]
+function mathParts(src) {
+  const t = src.trim();
+  const m = t.match(/^(\$\$|\$|\\\[|\\\()([\s\S]*?)(\$\$|\$|\\\]|\\\))$/) || t.match(/^(\\begin\{(?:equation|displaymath)\*?\}(?:\s*\\label\{[^}]*\})?)([\s\S]*?)((?:\\label\{[^}]*\}\s*)?\\end\{(?:equation|displaymath)\*?\})$/);
+  if (m) return [m[1], m[2], m[3]];
+  return /^\\ce\s*\{/.test(t) ? ['', t, ''] : null;
+}
+async function editMath({ src, title, onOk, onDel, toSource }) {
+  const parts = mathParts(src);
+  try { await mathlive(); } catch (e) { toast(e.message, true); return; }
+  const f = el('div', 'mathform');
+  const mf = document.createElement('math-field');
+  mf.mathVirtualKeyboardPolicy = 'manual';
+  const inner = parts ? parts[1].trim() : '';
+  f.append(mf);
+  // it only works once it is on the page: open the dialog, then load the formula
+  let before = null;
+  const hide = () => window.mathVirtualKeyboard.hide();
+  modal({
+    title, form: f, del: !!onDel, onClose: hide,
+    onOk: () => { if (mf.value !== before || !inner) onOk(mf.value.trim() ? parts[0] + mf.value + parts[2] : ''); },
+    onDel,
+  });
+  if (parts) {
+    mf.macros = { ...mf.macros, ...Object.fromEntries(Object.entries(mathMacros()).filter(([k]) => inner.includes(k)).map(([k, v]) => [k.slice(1), v])) };
+    mf.value = inner;
+  }
+  // something it doesn't know (siunitx, alignments): it would come back changed
+  if (!parts || mf.errors.length || /\\(SI|si|qty|unit|num|ang|SIrange|label|tag|intertext)(?![a-zA-Z])/.test(inner)) { $('#m-cancel').click(); toSource(); return; }
+  const kb = el('button', 'tb wide', '⌨ Symbols');
+  kb.type = 'button';
+  kb.onclick = () => { const k = window.mathVirtualKeyboard; if (k.visible) k.hide(); else k.show(); mf.focus(); };
+  f.append(kb);
+  before = mf.value;
+  setTimeout(() => mf.focus(), 50);
 }
 
 function editAtom(a) {
   const blk = a.closest('.blk');
   if (!blk) return;
-  const kind = a.dataset.kind;
-  const names = { math: 'Formula', dmath: 'Display formula', ce: 'Chemical formula (\\ce)', si: 'Quantity (siunitx)', ref: 'Reference', cmd: 'LaTeX command', env: 'Environment', layout: 'Layout command', comment: 'Comment', img: 'Image', br: 'Line break', sym: 'Symbol' };
-  modal({
-    title: names[kind] || 'Code',
-    src: a.dataset.src,
-    preview: previewFor(kind),
-    del: true,
+  const kind = a.dataset.kind, src = a.dataset.src;
+  const toSource = () => openSource(+blk.dataset.id, src);
+  if (!['math', 'dmath', 'ce'].includes(kind)) { toSource(); return; }
+  const live = () => (a.isConnected ? a : [...document.querySelectorAll('#page .atom')].find(x => x.dataset.src === src));
+  editMath({
+    src, title: kind === 'ce' ? 'Chemical formula' : 'Formula', toSource,
     onOk: v => {
-      if (!v.trim()) { a.remove(); } else { a.dataset.src = v; paintAtom(a); }
-      structuralEdit(blk);
+      const n = live(); if (!n) return;
+      const at = n.closest('.blk');
+      if (!v) n.remove(); else { n.dataset.src = v; paintAtom(n); }
+      structuralEdit(at);
     },
-    onDel: () => { a.remove(); structuralEdit(blk); },
-  });
-}
-
-function editMacroRaw(mraw) {
-  const mac = mraw.closest('.macro'), blk = mac.closest('.blk');
-  const meta = JSON.parse(mac.dataset.meta);
-  const idx = [...mac.querySelectorAll(':scope > .mraw, :scope > .marg, :scope > .capwrap > .marg')].indexOf(mraw);
-  const a = meta.args[idx];
-  if (!a) return;
-  modal({
-    title: 'Argument of ' + meta.name,
-    src: a.raw,
-    onOk: v => { a.raw = v.replace(/\n/g, ' '); mac.dataset.meta = JSON.stringify(meta); mraw.textContent = a.opt ? `[${a.raw}]` : a.raw; structuralEdit(blk); },
+    onDel: () => { const n = live(); if (!n) return; const at = n.closest('.blk'); n.remove(); structuralEdit(at); },
   });
 }
 
@@ -1175,15 +1395,9 @@ function editRaw(id) {
   commitDirty(false);
   const b = S.blocks[id];
   if (!b) return;
-  const kind = b.kind === 'math' ? 'dmath' : null;
-  modal({
-    title: b.env ? `Code: ${b.env}` : 'LaTeX code',
-    src: b.src.replace(/\n$/, ''),
-    preview: kind ? (v, d) => { const t = v.trim(); katexInto(d, t.startsWith('\\[') || t.startsWith('$$') ? stripMath(t) : t, true); } : null,
-    del: true,
-    onOk: v => op('raw', { id, src: v }),
-    onDel: () => op('raw', { id, src: '' }),
-  });
+  const toSource = () => openSource(id);
+  if (b.kind !== 'math') { toSource(); return; }
+  editMath({ src: b.src, title: 'Formula', toSource, onOk: v => op('raw', { id, src: v }), onDel: () => op('raw', { id, src: '' }) });
 }
 
 let savedRange = null;
@@ -1203,32 +1417,41 @@ function insertMath() {
   const sel = getSelection();
   savedRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
   const selected = savedRange ? savedRange.toString() : '';
-  modal({
-    title: 'Insert formula',
-    src: '$' + (selected || 'x^2') + '$',
-    preview: previewFor('math'),
+  editMath({
+    title: 'Insert formula', src: `$${selected}$`, toSource: () => toast('This selection cannot become a formula.'),
     onOk: v => {
-      if (!v.trim()) return;
+      if (!v) return;
       const s = getSelection(); s.removeAllRanges(); if (savedRange) s.addRange(savedRange);
-      const kind = v.trim().startsWith('$$') || v.trim().startsWith('\\[') ? 'dmath' : 'math';
-      insertAtom(v.trim(), kind);
+      insertAtom(v, 'math');
     },
   });
-  const ta = $('#m-src'); ta.setSelectionRange(1, ta.value.length - 1);
 }
 
+// The toolbar may take a second line when a block is selected and push the text
+// down between press and release: what counts is where the button was pressed.
+let pressed = null;
+document.addEventListener('mousedown', e => { pressed = { t: e.target, x: e.clientX, y: e.clientY }; }, true);
+
 function onClick(e) {
-  const t = e.target;
+  const same = pressed && pressed.t.isConnected && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 4 && pressed.t.closest && pressed.t.closest('#page');
+  const t = same ? pressed.t : e.target;
   if (!t.closest) return;
+  const note = t.closest('#page .fnote');
+  document.querySelectorAll('#page .fnote.open').forEach(x => { if (x !== note) x.classList.remove('open'); });
+  if (note && !t.closest('.marg')) { note.classList.toggle('open'); const m = note.querySelector('.marg'); if (note.classList.contains('open') && m) m.focus(); return; }
+  if (t.closest('.targ')) return;
   const atom = t.closest('#page .atom');
-  if (atom && !atom.closest('.raw')) { e.preventDefault(); editAtom(atom); return; }
-  const mraw = t.closest('#page .mraw');
-  if (mraw) { e.preventDefault(); editMacroRaw(mraw); return; }
-  // boxes, tables, commands and spaces: one click selects, a double click edits the code
+  if (atom && !atom.closest('.raw')) {
+    e.preventDefault();
+    // a formula opens on click; other commands go to the Source panel on double click
+    if (/^k-(math|dmath|ce)$/.test('k-' + atom.dataset.kind) || e.detail >= 2) editAtom(atom);
+    return;
+  }
+  // boxes, tables, commands and spaces: one click selects, a double click edits
   const h = t.closest('#page .env-h, #page .raw, #page .cmd, #page .vsp');
   if (h && !t.closest('button')) { if (e.detail >= 2) editRaw(+h.dataset.id); return; }
   const raw = t.closest('#page .comment, #page .blk.locked');
-  if (raw) { editRaw(+raw.dataset.id); return; }
+  if (raw) { if (e.detail >= 2) editRaw(+raw.dataset.id); return; }
 }
 
 function onFocusIn(e) {
@@ -1266,6 +1489,38 @@ function renderSource() {
     if (mr.top < vr.top || mr.bottom > vr.bottom) v.scrollTop += mr.top - vr.top - vr.height / 3;
   }
 }
+
+function showSource(on) {
+  S.showSource = on;
+  $('#source').hidden = !on;
+  $('#b-source').classList.toggle('on', on);
+  renderSource();
+}
+// the source in edit mode, with a passage of block `id` selected
+async function editSource(id, needle) {
+  await commitDirty(false); await chain;
+  S.srcEditing = true;
+  const ta = $('#src-edit');
+  const all = S.blocks.map(b => b.src).join('');
+  $('#src-view').hidden = true; ta.hidden = false;
+  $('#b-src-edit').hidden = true; $('#b-src-apply').hidden = false; $('#b-src-cancel').hidden = false;
+  const b = id != null && S.blocks[+id];
+  let at = 0, len = 0;
+  if (b) {
+    // (b.start is in bytes; the textarea counts characters)
+    at = S.blocks.slice(0, b.id).reduce((n, x) => n + x.src.length, 0);
+    const k = needle ? b.src.indexOf(needle) : -1;
+    len = k >= 0 ? needle.length : b.src.trimEnd().length;
+    if (k >= 0) at += k;
+  }
+  ta.value = all.slice(0, at); // the height up to there is where to scroll
+  const top = ta.scrollHeight;
+  ta.value = all;
+  ta.focus();
+  ta.setSelectionRange(at, at + len);
+  ta.scrollTop = b ? top - ta.clientHeight / 2 : 0;
+}
+function openSource(id, needle) { showSource(true); editSource(id, needle); }
 
 // ------------------------------------------------------------ files
 function renderTree() {
@@ -1473,6 +1728,7 @@ async function init() {
   page.addEventListener('click', onClick);
   page.addEventListener('focusin', onFocusIn);
   page.addEventListener('focusout', e => {
+    if (e.target.closest && e.target.closest('.targ')) { commitTitle(e.target.closest('.targ')); return; }
     const blk = e.target.closest && e.target.closest('#page .blk');
     if (blk && S.dirtyId === blk.dataset.id && !blk.contains(e.relatedTarget)) commitDirty(false);
   });
@@ -1485,22 +1741,8 @@ async function init() {
   $('#b-diff').onclick = showDiff;
   $('#b-files').onclick = () => $('#files').classList.toggle('hide');
   $('#b-codes').onclick = () => { document.body.classList.toggle('codes'); $('#b-codes').classList.toggle('on'); };
-  $('#b-source').onclick = () => {
-    S.showSource = !S.showSource;
-    $('#source').hidden = !S.showSource;
-    $('#b-source').classList.toggle('on', S.showSource);
-    renderSource();
-  };
-  $('#b-src-edit').onclick = async () => {
-    await commitDirty(false); await chain;
-    S.srcEditing = true;
-    const ta = $('#src-edit');
-    ta.value = S.blocks.map(b => b.src).join('');
-    $('#src-view').hidden = true; ta.hidden = false;
-    $('#b-src-edit').hidden = true; $('#b-src-apply').hidden = false; $('#b-src-cancel').hidden = false;
-    const mark = S.blocks[S.lastId];
-    if (mark) { ta.focus(); ta.setSelectionRange(mark.start, mark.start); }
-  };
+  $('#b-source').onclick = () => showSource(!S.showSource);
+  $('#b-src-edit').onclick = () => editSource(S.lastId);
   const endSrcEdit = () => {
     S.srcEditing = false;
     $('#src-view').hidden = false; $('#src-edit').hidden = true;

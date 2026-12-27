@@ -13,8 +13,6 @@
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/mhchem.min.js"></script>
 <script defer src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script defer src="/app.js"></script>
-<script defer src="/pages.js"></script>
-<script defer src="/layout.js"></script>
 </head>
 <body>
 <header id="bar">
@@ -62,10 +60,12 @@
     <div id="tree"></div>
   </aside>
   <section id="doc"><div id="page" lang="pt-BR" spellcheck="true"></div></section>
+  <div id="split-pages" class="split" role="separator" aria-orientation="vertical" aria-label="Resize the PDF panel" tabindex="0" title="Drag to resize · double-click to reset"></div>
   <aside id="pages" hidden>
     <div class="src-head"><span id="pages-title">Pages</span></div>
     <div id="pages-list"></div>
   </aside>
+  <div id="split-source" class="split" role="separator" aria-orientation="vertical" aria-label="Resize the source panel" tabindex="0" title="Drag to resize · double-click to reset"></div>
   <aside id="source" hidden>
     <div class="src-head">
       <span>.tex source</span>

@@ -53,7 +53,7 @@ button { font: inherit; }
 #tree .f.cur { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 #tree .f.dirty::after { content: " ●"; color: #e08a00; }
 
-#doc { flex: 1; overflow: auto; padding: 28px 16px 120px; }
+#doc { flex: 1; min-width: 0; overflow: auto; padding: 28px 16px 120px; }
 #page {
   max-width: 860px; margin: 0 auto; background: var(--paper); padding: 56px max(48px, 8.5%);
   box-shadow: 0 1px 3px rgba(0,0,0,.08), 0 8px 24px rgba(0,0,0,.06); min-height: 80vh;
@@ -149,7 +149,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .88em; }
 .comment { display: none; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #9aa0a6; white-space: pre-wrap; margin: .2em 0; cursor: pointer; }
 body.codes .comment { display: block; }
 
-#source { width: 42%; min-width: 320px; border-left: 1px solid var(--line); background: #fbfbfc; display: flex; flex-direction: column; }
+#source { width: 42%; min-width: 200px; flex: none; background: #fbfbfc; display: flex; flex-direction: column; }
 .src-head { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 13px; }
 #src-view, #src-edit { flex: 1; margin: 0; overflow: auto; padding: 12px 14px; font: 12.5px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; color: #333; }
 #src-edit { border: 0; outline: none; resize: none; background: #fff; }
@@ -192,7 +192,7 @@ body.codes .comment { display: block; }
 .sa-info .muted { color: var(--muted); }
 
 /* ---------- pages (actual PDF) ---------- */
-#pages { width: 38%; min-width: 300px; border-left: 1px solid var(--line); background: #d9dce1; display: flex; flex-direction: column; }
+#pages { width: 38%; min-width: 160px; flex: none; background: #d9dce1; display: flex; flex-direction: column; }
 #pages .src-head { background: var(--chrome); }
 #pages-list { flex: 1; overflow: auto; padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .pg { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.18); flex: none; cursor: pointer; }
@@ -277,7 +277,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; user-select: none 
 #page { --bs: 1.5em; position: relative; }
 body.pageview #doc { padding: 22px 18px 90px; }
 body.pageview #page {
-  font-family: "LM Roman", "Latin Modern Roman", "Source Serif 4", Georgia, serif; color: #000; min-height: 0;
+  font-family: var(--f-body); color: #000; min-height: 0;
   box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 6px 18px rgba(0,0,0,.08);
 }
 body.pageview #page .blk { margin: 0; }
@@ -380,14 +380,13 @@ body.pageview #page .env.tcb {
   border-radius: calc(var(--arc) * var(--pt));
 }
 body.pageview #page .env.tcb > .env-h {
-  display: block; font-family: inherit; font-size: var(--tsize, 1em); font-weight: 700; line-height: inherit;
+  display: block; font-family: inherit; font-size: 1em; font-weight: 400; line-height: inherit;
   background: var(--tbg, #808080); color: var(--tcol, #fff); border-radius: 0; cursor: default;
   padding: calc((var(--boxsep) + var(--ttop)) * var(--pt)) calc((var(--boxsep) + var(--pr)) * var(--pt)) calc((var(--boxsep) + var(--tbot)) * var(--pt)) calc((var(--boxsep) + var(--pl)) * var(--pt));
 }
 body.pageview #page .env.tcb > .env-b {
   padding: calc((var(--boxsep) + var(--ptop)) * var(--pt)) calc((var(--boxsep) + var(--pr)) * var(--pt)) calc((var(--boxsep) + var(--pbot)) * var(--pt)) calc((var(--boxsep) + var(--pl)) * var(--pt));
 }
-body.pageview #page .env.tcb.small > .env-b { font-size: 0.913em; }
 body.pageview #page .env.tcb > .env-b > :first-child { margin-top: 0; }
 body.pageview #page .env.tcb > .env-b > :last-child { margin-bottom: 0; }
 /* lists: LaTeX/enumitem topsep and itemsep */
@@ -436,3 +435,107 @@ body.pageview #page .pband, body.pageview #page .env-h { word-spacing: normal; }
 /* float figure drawn on the page where the PDF placed it */
 .fslot { display: block; text-indent: 0; text-align: initial; white-space: normal; }
 .fhome { display: none !important; }
+
+/* ---------- the page shows what is printed, never the code ---------- */
+@font-face { font-family: "LM Sans"; src: url(/font/lmsans10-regular.otf); }
+@font-face { font-family: "LM Sans"; src: url(/font/lmsans10-bold.otf); font-weight: 700; }
+@font-face { font-family: "LM Sans"; src: url(/font/lmsans10-oblique.otf); font-style: italic; }
+@font-face { font-family: "LM Sans"; src: url(/font/lmsans10-boldoblique.otf); font-weight: 700; font-style: italic; }
+@font-face { font-family: "LM Mono"; src: url(/font/lmmono10-regular.otf); }
+#page {
+  --f-serif: "LM Roman", "Latin Modern Roman", "Source Serif 4", Georgia, serif;
+  --f-sans: "LM Sans", Inter, Arial, sans-serif; --f-mono: "LM Mono", ui-monospace, Consolas, monospace;
+  --f-body: var(--f-serif);
+}
+#page .sf { font-family: var(--f-sans); }
+#page code { font-family: var(--f-mono); font-size: 1em; }
+body:not(.codes) #page :is(.silent, .setup, .mname, .mraw, .envname, .codesrc) { display: none !important; }
+body:not(.codes) .blk.star::after { content: none; }
+.codesrc, body.codes .silent { font: 11px ui-monospace, Consolas, monospace; color: #8a8f96; }
+#page .atom:is(.k-ref, .k-cmd, .k-env):not(.silent) { font: inherit; color: inherit; background: none; padding: 0; }
+#page .atom:is(.k-ref, .k-cmd, .k-env):hover { background: #eef3fd; }
+.atom.err { color: inherit; font: inherit; border-bottom: 1px dotted var(--danger); }
+.atom.k-cmd.ablock { display: block; text-indent: 0; }
+.blk.locked { background: none; }
+
+/* drawn macros */
+.macro.tv { border: 0; background: none; padding: 0; }
+.macro.tv .marg:hover { box-shadow: 0 1px 0 #c9d8f5; }
+.macro.tv .marg { display: inline; }
+.macro.tv.mblock { display: block; text-indent: 0; }
+.tv-par { display: block; height: 0; }
+.tv-v { display: block; }
+.tv-h, .tv-rule { display: inline-block; }
+.tv-rule { background: currentColor; }
+.tv-hr { display: block; border-top: 1px solid currentColor; }
+.tv-block { display: block; text-indent: 0; }
+.tv-right { float: right; }
+.tv-cbox { padding: calc(3 * var(--pt, 1.33px)); padding-block: calc(1.2 * var(--pt, 1.33px)); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.tv-img { max-width: 100%; }
+.tv-cap { display: table; margin: calc(8 * var(--pt, 1.33px)) auto 0; text-align: justify; }
+.tv-item { display: block; padding-left: 1.6em; position: relative; }
+.tv-mark { position: absolute; left: .3em; }
+.fn-n { cursor: pointer; }
+.macro.fnote { position: relative; }
+.macro.fnote .marg { display: none; }
+.macro.fnote.open .marg { display: block; position: absolute; z-index: 5; left: 0; top: 1.6em; width: 22em; padding: 8px 10px; background: #fff; border: 1px solid #c9d8f5; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.15); font-size: .85em; text-indent: 0; }
+
+/* boxes: title and fixed text */
+#page .env > .env-h.notitle { display: none !important; }
+/* TeX's box is as tall as its letters; a CSS line has half the leading around */
+body.pageview #page .env.tcb > .env-h > .env-t { display: block; margin: -.17em 0 -.16em; }
+body.pageview #page .env.tcb > .env-b::before, body.pageview #page .env.tcb > .env-b::after { content: ""; display: block; margin-top: -.17em; }
+.decl-run.gap { display: none; }
+.targ { outline: none; border-radius: 2px; cursor: text; }
+.targ:focus { background: rgba(255,255,255,.35); box-shadow: 0 0 0 2px rgba(47,111,214,.45); }
+.env-b > .blk.item { padding-left: 2.2em; }
+.env-b > .blk.item::before { content: attr(data-marker); position: absolute; left: 0; width: 1.6em; text-align: right; }
+.env-fixed + .blk { display: inline; }
+body.pageview #page .list { padding-left: var(--lm, 2.5em); }
+body.pageview #page .list .blk.item::before { left: -2.4em; width: 2em; }
+
+/* paragraph spacing and headings as in the PDF */
+body.pageview #page .blk.para { margin-top: var(--ps, 0); }
+body.pageview #page .env.tcb .blk.para, body.pageview #page .list .blk.para:first-child { margin-top: 0; }
+#page .hnum { user-select: none; }
+#page .hnum.disp { display: block; }
+body.pageview #page .blk.heading.sp { margin: calc(var(--hb) * var(--pt) + var(--ps, 0px)) 0 calc(var(--ha) * var(--pt)); }
+
+/* cut out of the PDF */
+canvas.crop { display: block; max-width: none; }
+body.pageview #page .raw { margin: 0; }
+body.pageview #page .raw:not(.cropped):not(.math) { margin: calc(12 * var(--pt)) 0; }
+.raw.cropped { overflow: visible; }
+.raw td { border: 0; }
+.raw tr:first-child td { border-top: 1px solid #333; border-bottom: 1px solid #333; }
+.raw tr:last-child td { border-bottom: 1px solid #333; }
+.pdf-wait { display: block; padding: 14px; text-align: center; font: 12.5px Inter, sans-serif; color: var(--muted); background: #f4f6f8; border: 1px dashed #cfd5dc; border-radius: 5px; text-indent: 0; }
+.atom .pdf-wait { display: inline-block; padding: 2px 10px; }
+.cmd.incl { font: 13px Inter, sans-serif; color: var(--ink); padding: 8px 12px; background: #f4f6f8; border-radius: 6px; justify-content: space-between; }
+
+/* formula editor */
+.mathform { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.mathform math-field { width: 100%; font-size: 24px; border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: #fff; }
+body { --keyboard-zindex: 60; }
+
+/* dividers between the editor and the side panels */
+.split { flex: none; width: 7px; cursor: col-resize; background: var(--line); position: relative; touch-action: none; outline: none; }
+.split::after { content: ""; position: absolute; left: 2px; top: calc(50% - 18px); width: 3px; height: 36px; border-radius: 2px; background: #9aa3ae; }
+.split:hover, .split:focus-visible, body.splitting .split:active { background: #b9cdf3; }
+.split:has(+ [hidden]) { display: none; }
+body.splitting, body.splitting * { cursor: col-resize !important; user-select: none !important; }
+@media (max-width: 900px) { #split-source { display: none; } }
+
+/* displayed formulas: \abovedisplayskip and \belowdisplayskip */
+#page .katex-display { margin: 0; }
+body.pageview #page .atom.k-dmath, body.pageview #page .raw.math { margin: .75em 0; padding: 0; }
+body.pageview #page .blk.heading + :is(.silent, .comment, .glue, .setup) + .blk.para,
+body.pageview #page .blk.heading + :is(.silent, .comment, .glue, .setup) + :is(.silent, .comment, .glue, .setup) + .blk.para { text-indent: 0; }
+
+/* arguments printed by an environment that isn't a box */
+#page .env.plain > .env-h.opening { display: block !important; padding: 0; margin: 0; background: none; color: inherit; font: inherit; border: 0; }
+
+/* \maketitle before there is a cut-out of it */
+#page .doc-title { text-align: center; text-indent: 0; padding: 1.5em 0; }
+#page .doc-title .dt-t { font-size: 1.7em; line-height: 1.25; margin-bottom: .7em; }
+#page .doc-title .dt-a, #page .doc-title .dt-d { font-size: 1.15em; margin-bottom: .5em; }

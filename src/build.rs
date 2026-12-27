@@ -29,7 +29,7 @@ fn job_file(dir: &Path, ext: &str) -> PathBuf {
 
 /// Primeira linha do arquivo compilado: escreve no .log as medidas da página
 /// (em pt), já com o geometry aplicado.
-pub const GEOM_PROBE: &str = "\\makeatletter\\ifdefined\\AddToHook\\AddToHook{begindocument/end}{\\typeout{TEXEDG \\strip@pt\\textwidth\\space\\strip@pt\\textheight\\space\\f@size\\space\\strip@pt\\dimexpr\\baselineskip\\relax\\space\\strip@pt\\parindent\\space\\strip@pt\\dimexpr\\parskip\\relax}\\typeout{TEXEDM \\strip@pt\\dimexpr1in+\\voffset+\\topmargin+\\headheight+\\headsep\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\oddsidemargin\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\evensidemargin\\relax\\space\\strip@pt\\paperwidth\\space\\strip@pt\\paperheight}}\\fi\\makeatother\n";
+pub const GEOM_PROBE: &str = "\\makeatletter\\ifdefined\\AddToHook\\AddToHook{begindocument/end}{\\typeout{TEXEDG \\strip@pt\\textwidth\\space\\strip@pt\\textheight\\space\\f@size\\space\\strip@pt\\dimexpr\\baselineskip\\relax\\space\\strip@pt\\parindent\\space\\strip@pt\\dimexpr\\parskip\\relax}\\typeout{TEXEDM \\strip@pt\\dimexpr1in+\\voffset+\\topmargin+\\headheight+\\headsep\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\oddsidemargin\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\evensidemargin\\relax\\space\\strip@pt\\paperwidth\\space\\strip@pt\\paperheight}\\typeout{TEXEDF \\fontname\\font}{\\bfseries\\typeout{TEXEDB \\fontname\\font}}{\\itshape\\typeout{TEXEDI \\fontname\\font}}{\\bfseries\\itshape\\typeout{TEXEDZ \\fontname\\font}}}\\fi\\makeatother\n";
 
 /// Vai na mesma linha do GEOM_PROBE: põe as imagens em modo draft (caixa do
 /// mesmo tamanho, sem embutir o arquivo). O editor desenha as imagens a partir
@@ -67,6 +67,20 @@ fn geom_of(log: &str) -> Option<Geom> {
     let a = nums("TEXEDG ");
     let b = nums("TEXEDM ");
     (a.len() == 6 && b.len() == 5).then(|| Geom { tw: a[0], th: a[1], fs: a[2], bs: a[3], pi: a[4], ps: a[5], top: b[0], odd: b[1], even: b[2], pw: b[3], ph: b[4] })
+}
+
+/// Fonts of the body text (regular, bold, italic, bold italic) as TeX names
+/// them: a file ("lmsans10-regular") or an installed family ("Inter").
+fn fonts_of(log: &str) -> Vec<String> {
+    let one = |tag: &str| {
+        let l = log.lines().find_map(|l| l.strip_prefix(tag))?.trim().trim_start_matches('"');
+        let name = match l.strip_prefix('[') {
+            Some(r) => r.split(']').next().unwrap_or(""),
+            None => l.split(['/', ':', '"']).next().unwrap_or("").split(" at ").next().unwrap_or(""),
+        };
+        Some(name.rsplit('/').next().unwrap_or("").trim().to_string())
+    };
+    ["TEXEDF ", "TEXEDB ", "TEXEDI ", "TEXEDZ "].iter().map(|t| one(t).unwrap_or_default()).collect()
 }
 
 impl LineMap {
@@ -124,6 +138,69 @@ pub struct BuildResult {
     pub geom: Option<Geom>,
     /// \label -> número ("fig:cap03-gota" -> "1.1"), do .aux
     pub labels: HashMap<String, String>,
+    /// \label -> printed page
+    pub label_pages: HashMap<String, String>,
+    /// \bibitem key -> what \cite prints
+    pub cites: HashMap<String, String>,
+    /// table of contents: (level, number, title)
+    pub toc: Vec<(String, String, String)>,
+    pub fonts: Vec<String>,
+    /// rel -> line -> boxes and rules of any size (to cut a block out of the PDF)
+    pub full: HashMap<String, HashMap<u32, Vec<Rect>>>,
+    pub lists: Lists,
+}
+
+/// Contents of the consecutive `{..}` groups at the start of `s`.
+fn groups(s: &str) -> Vec<&str> {
+    let p = crate::latex::P::new(s);
+    let (mut out, mut i) = (vec![], 0);
+    while s[i..].starts_with('{') {
+        let Some(e) = p.match_brace(i, s.len()) else { break };
+        out.push(&s[i + 1..e - 1]);
+        i = e;
+    }
+    out
+}
+
+fn aux_pages(aux: &str) -> HashMap<String, String> {
+    aux.lines()
+        .filter_map(|l| {
+            let g = groups(l.strip_prefix("\\newlabel")?);
+            Some((g.first()?.to_string(), groups(g.get(1)?).get(1)?.to_string()))
+        })
+        .collect()
+}
+
+fn aux_cites(aux: &str) -> HashMap<String, String> {
+    aux.lines()
+        .filter_map(|l| {
+            let g = groups(l.strip_prefix("\\bibcite")?);
+            let v = g.get(1)?;
+            // natbib: {{1}{2020}{Author}{}}
+            Some((g[0].to_string(), groups(v).first().unwrap_or(v).to_string()))
+        })
+        .collect()
+}
+
+fn aux_toc(aux: &str) -> Vec<(String, String, String)> {
+    let mut out = vec![];
+    for l in aux.lines() {
+        // table of contents, list of figures and list of tables
+        let Some(r) = ["toc", "lof", "lot"].iter().find_map(|k| l.strip_prefix(&format!("\\@writefile{{{}}}{{\\contentsline ", k))) else { continue };
+        let g = groups(r);
+        if g.len() < 2 {
+            continue;
+        }
+        let (num, title) = match g[1].strip_prefix("\\numberline ") {
+            Some(t) => {
+                let n = groups(t).first().copied().unwrap_or("");
+                (n, &t[(n.len() + 2).min(t.len())..])
+            }
+            None => ("", g[1]),
+        };
+        out.push((g[0].to_string(), num.to_string(), title.to_string()));
+    }
+    out
 }
 
 fn aux_labels(aux: &str) -> HashMap<String, String> {
@@ -319,9 +396,11 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
         Some(g) => ((g.top - 2.0) * 72.0 / 72.27, (g.top + g.th) * 72.0 / 72.27 + 8.0),
         None => (page_h * 0.075, page_h * 0.925),
     };
-    let (pages, hits, bases) = synctex(&job_file(&dir, "synctex.gz"), &job.map, cuts).unwrap_or_default();
+    let (pages, hits, bases, full, lists) = synctex(&job_file(&dir, "synctex.gz"), &job.map, cuts).unwrap_or_default();
+    let aux = std::fs::read_to_string(job_file(&dir, "aux")).unwrap_or_default();
+    let texlog = std::fs::read(job_file(&dir, "log")).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
     Ok((
-        BuildResult { seq, main: job.main.clone(), pdf, pages, page_w, page_h, hits, bases, snapshots: job.snapshots.clone(), ms: t0.elapsed().as_millis(), geom, labels: aux_labels(&std::fs::read_to_string(job_file(&dir, "aux")).unwrap_or_default()) },
+        BuildResult { seq, main: job.main.clone(), pdf, pages, page_w, page_h, hits, bases, snapshots: job.snapshots.clone(), ms: t0.elapsed().as_millis(), geom, labels: aux_labels(&aux), label_pages: aux_pages(&aux), cites: aux_cites(&aux), toc: aux_toc(&aux), fonts: fonts_of(&texlog), full, lists },
         tail(&log),
     ))
 }
@@ -382,8 +461,13 @@ fn media_box(pdf: &Path) -> Option<(f32, f32)> {
 
 const SP_TO_BP: f32 = 72.0 / 72.27 / 65536.0;
 
+type LineRects = HashMap<String, HashMap<u32, Vec<Rect>>>;
+/// Lines of the .toc, .lof, .lot and .bbl on each page: extension -> one rectangle per page.
+pub type Lists = HashMap<String, Vec<Rect>>;
+type Synctex = (usize, LineRects, Bases, LineRects, Lists);
+
 /// Lê o .synctex.gz e devolve (nº de páginas, rel -> linha -> retângulos).
-fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashMap<String, HashMap<u32, Vec<Rect>>>, Bases)> {
+fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<Synctex> {
     let f = std::fs::File::open(path).ok()?;
     let mut s = String::new();
     flate2::read::GzDecoder::new(f).read_to_string(&mut s).ok()?;
@@ -391,6 +475,17 @@ fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashM
     let mut unit = 1.0f32;
     let mut out: HashMap<String, HashMap<u32, Vec<Rect>>> = HashMap::new();
     let mut bases: Bases = HashMap::new();
+    let mut full: LineRects = HashMap::new();
+    let mut lists: Lists = HashMap::new();
+    let mut list_tags: HashMap<u32, &str> = HashMap::new();
+    // in long documents tectonic leaves the names of these files empty: they are
+    // told apart by the order in which they are printed
+    let mut unnamed: std::collections::HashSet<u32> = Default::default();
+    let mut waiting: Vec<(&str, u32)> = ["bbl", "lot", "lof", "toc"]
+        .into_iter()
+        .filter_map(|e| Some((e, std::fs::read(path.with_file_name(format!("{}.{}", JOB, e))).ok()?.split(|&c| c == b'\n').count() as u32)))
+        .filter(|w| w.1 > 1)
+        .collect();
     let mut page = 0u16;
     let mut pages = 0usize;
     let (top_cut, bot_cut) = cuts;
@@ -399,6 +494,13 @@ fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashM
             if let Some((tag, p)) = r.split_once(':') {
                 if p.ends_with(&format!("{}.tex", JOB)) && main_tag.is_none() {
                     main_tag = tag.parse::<u32>().ok();
+                }
+                if let (Some(e), Ok(t)) = (["toc", "lof", "lot", "bbl"].iter().find(|e| p.ends_with(&format!("{}.{}", JOB, e))), tag.parse::<u32>()) {
+                    list_tags.insert(t, e);
+                    waiting.retain(|w| w.0 != *e);
+                }
+                if let (true, Ok(t)) = (p.is_empty(), tag.parse::<u32>()) {
+                    unnamed.insert(t);
                 }
             }
             continue;
@@ -417,23 +519,65 @@ fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashM
             continue;
         }
         let t = b[0];
-        if !matches!(t, b'(' | b'g' | b'k' | b'x' | b'$' | b'h') {
+        if !matches!(t, b'(' | b'g' | b'k' | b'x' | b'$' | b'h' | b'[' | b'v' | b'r') {
             continue;
         }
         let mut parts = l[1..].split(':');
         let (Some(a), Some(p)) = (parts.next(), parts.next()) else { continue };
+        let p2 = parts.next().unwrap_or("");
         let mut tl = a.split(',');
         let tag: u32 = tl.next().and_then(|x| x.parse().ok()).unwrap_or(0);
         let line: u32 = tl.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+        if t == b'(' && line > 0 && unnamed.contains(&tag) {
+            let n = |s: &str, k: usize| s.split(',').nth(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0) * unit * SP_TO_BP;
+            let (y, w, h) = (n(p, 1), n(p2, 0), n(p2, 1) + n(p2, 2));
+            // covers and headers also leave boxes of other unnamed files behind
+            if w > 100.0 && h > 0.2 && h < 60.0 && y > top_cut && y < bot_cut && waiting.last().map_or(false, |l| line <= l.1) {
+                unnamed.remove(&tag);
+                list_tags.insert(tag, waiting.pop().unwrap().0);
+            }
+        }
+        if let (Some(e), b'(') = (list_tags.get(&tag), t) {
+            let n = |s: &str| s.split(',').filter_map(|v| v.parse::<f32>().ok()).map(|v| v * unit * SP_TO_BP).collect::<Vec<_>>();
+            if let ([x, y], [w, h, d]) = (&n(p)[..], &n(p2)[..]) {
+                if *w > 0.5 && h + d < 60.0 && *y > top_cut && *y < bot_cut {
+                    let v = lists.entry(e.to_string()).or_default();
+                    match v.iter_mut().find(|q| q.p == page) {
+                        Some(q) => *q = Rect { p: page, x0: q.x0.min(*x), y0: q.y0.min(y - h), x1: q.x1.max(x + w), y1: q.y1.max(y + d) },
+                        None => v.push(Rect { p: page, x0: *x, y0: y - h, x1: x + w, y1: y + d }),
+                    }
+                }
+            }
+            continue;
+        }
         if Some(tag) != main_tag || line == 0 {
             continue;
         }
         let mut xy = p.split(',');
         let x: f32 = xy.next().and_then(|v| v.parse().ok()).unwrap_or(0.0) * unit * SP_TO_BP;
         let y: f32 = xy.next().and_then(|v| v.parse().ok()).unwrap_or(0.0) * unit * SP_TO_BP;
+        if matches!(t, b'(' | b'h' | b'[' | b'v' | b'r') {
+            let whd: Vec<f32> = p2.split(',').filter_map(|v| v.parse::<f32>().ok()).map(|v| v * unit * SP_TO_BP).collect();
+            if let [w, h, d] = whd[..] {
+                // the box of the whole page is recorded at whatever line ended it
+                if w > 0.5 && h + d > 0.2 && h + d < (bot_cut - top_cut) * 0.93 && y - h > top_cut - 3.0 && y + d < bot_cut + 3.0 {
+                    if let Some(&(f, sl)) = map.lines.get(line as usize - 1).filter(|x| x.0 != NO_FILE) {
+                        let r = Rect { p: page, x0: x, y0: y - h, x1: x + w, y1: y + d };
+                        let v = full.entry(map.files[f as usize].clone()).or_default().entry(sl).or_default();
+                        match v.iter_mut().find(|q| q.p == page) {
+                            Some(q) => *q = Rect { p: page, x0: q.x0.min(r.x0), y0: q.y0.min(r.y0), x1: q.x1.max(r.x1), y1: q.y1.max(r.y1) },
+                            None => v.push(r),
+                        }
+                    }
+                }
+            }
+            if !matches!(t, b'(' | b'h') {
+                continue;
+            }
+        }
         let (mut x1, mut y0, mut y1) = (x + 2.0, y - 8.0, y + 2.5);
         if t == b'(' || t == b'h' {
-            let whd: Vec<f32> = parts.next().unwrap_or("").split(',').filter_map(|v| v.parse().ok()).collect();
+            let whd: Vec<f32> = p2.split(',').filter_map(|v| v.parse().ok()).collect();
             if whd.len() == 3 {
                 let (w, h, d) = (whd[0] * unit * SP_TO_BP, whd[1] * unit * SP_TO_BP, whd[2] * unit * SP_TO_BP);
                 if w <= 0.5 || h + d > 40.0 {
@@ -473,7 +617,7 @@ fn synctex(path: &Path, map: &LineMap, cuts: (f32, f32)) -> Option<(usize, HashM
         }
         v.push(Rect { p: page, x0: x, y0, x1, y1 });
     }
-    Some((pages, out, bases))
+    Some((pages, out, bases, full, lists))
 }
 
 /// Retângulos (um por página) de cada faixa de linhas [l0, l1].
@@ -496,4 +640,24 @@ pub fn rects_for(hits: &HashMap<u32, Vec<Rect>>, l0: u32, l1: u32) -> Vec<Rect> 
     }
     per.sort_by_key(|r| r.p);
     per
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aux_file() {
+        let aux = "\\newlabel{sec:a}{{2.1}{5}{T {x}}{section.2.1}{}}\n\\bibcite{k1}{3}\n\\bibcite{k2}{{7}{2020}{{Au}}{}}\n\\@writefile{toc}{\\contentsline {section}{\\numberline {2.1}Um {b}}{5}{section.2.1}\\protected@file@percent }\n\\@writefile{toc}{\\contentsline {section}{Livre}{6}{x}\\protected@file@percent }\n";
+        assert_eq!(aux_labels(aux)["sec:a"], "2.1");
+        assert_eq!(aux_pages(aux)["sec:a"], "5");
+        assert_eq!((aux_cites(aux)["k1"].as_str(), aux_cites(aux)["k2"].as_str()), ("3", "7"));
+        assert_eq!(aux_toc(aux), [("section".into(), "2.1".into(), "Um {b}".into()), ("section".to_string(), String::new(), "Livre".to_string())]);
+    }
+
+    #[test]
+    fn font_names() {
+        let log = "TEXEDF \"[lmsans10-regular]:mapping=tex-text;\" at 10.0pt\nTEXEDB \"Helvetica Neue/B:mapping=tex-text;\" at 9pt\nTEXEDI cmti10 at 11pt\n";
+        assert_eq!(fonts_of(log), ["lmsans10-regular", "Helvetica Neue", "cmti10", ""]);
+    }
 }

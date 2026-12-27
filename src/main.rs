@@ -158,8 +158,91 @@ struct App {
     token: String,
     initial: Option<String>,
     builds: Builds,
+    /// main file picked by hand for a file (wins over the design)
     main_choice: HashMap<String, String>,
+    /// main file found automatically for a file (cache)
+    auto_main: HashMap<String, String>,
+    /// design chosen with --design or in the toolbar (name, any case)
+    design: Option<String>,
+    /// project open (name from tex-editor.json), with --projeto or in the side bar
+    project: Option<String>,
 }
+
+/// A project of tex-editor.json: a main file whose content files are the
+/// ones listed, compiled with a design. `vars` fill `%KEY%` in the templates.
+/// `{"projetos": [{"nome": "PAS1 Volume 1", "conteudo": "main-vol1.tex",
+///   "design": "V6", "vars": {"VOLUME": "1"}}]}`
+struct Project {
+    name: String,
+    main: String,
+    design: Option<String>,
+    vars: Vec<(String, String)>,
+}
+
+/// TeX in a heading turned into plain text for the side bar.
+fn plain_title(t: &str) -> String {
+    let t = t.replace("---", "—").replace("--", "–").replace("\\,", " ").replace("~", " ");
+    let mut out = String::new();
+    let mut chars = t.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                // drop the command name, keep its argument text
+                while chars.peek().map_or(false, |c| c.is_ascii_alphabetic()) {
+                    chars.next();
+                }
+            }
+            '{' | '}' | '$' => {}
+            _ => out.push(c),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// TeX without its comments (a % not escaped ends the line).
+fn strip_comments(src: &str) -> String {
+    src.lines()
+        .map(|l| {
+            let b = l.as_bytes();
+            let cut = (0..b.len()).find(|&i| b[i] == b'%' && (i == 0 || b[i - 1] != b'\\')).unwrap_or(b.len());
+            &l[..cut]
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Text of the first `\name{...}` (brace balanced) after `at`.
+fn arg_after(src: &str, at: usize) -> Option<(String, usize)> {
+    let o = at + src[at..].find('{')?;
+    let mut depth = 0;
+    for (i, c) in src[o..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((src[o + 1..o + i].to_string(), o + i + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Designs of a project, read from `tex-editor.json`:
+/// `{"default": "V6", "designs": [{"name": "V6", "template": "designs/v6.tex"}]}`.
+/// A template is a whole .tex document whose `%FILE%` is replaced by the open
+/// file (path from the folder of tex-editor.json, without .tex) and `%NAME%`
+/// by its name; it compiles from the folder of tex-editor.json.
+struct Designs {
+    dir: PathBuf,
+    default: Option<String>,
+    list: Vec<(String, PathBuf)>,
+}
+
+/// Prefix of a main that is a design applied to a file: `design:<name>:<file>`.
+const DESIGN: &str = "design:";
 
 fn safe_rel(rel: &str) -> Result<String, (u16, String)> {
     let p = Path::new(rel);
@@ -410,6 +493,9 @@ impl App {
 
     /// Texto achatado do arquivo principal `main` com as versões do editor.
     fn flat_job(&self, main: &str) -> Result<(String, LineMap, Flat), String> {
+        if let Some(m) = main.strip_prefix(DESIGN) {
+            return self.flat_design(m);
+        }
         let abs = self.root.join(main);
         let src = self.current_src(&abs).ok_or_else(|| format!("não consegui ler {}", main))?;
         let dir = abs.parent().unwrap_or(&self.root).to_path_buf();
@@ -418,6 +504,27 @@ impl App {
         let mut out = String::new();
         let mut seen = vec![abs.clone()];
         self.flatten(&src, main, &dir, &dir, &mut seen, &mut rep, &mut out, &mut map);
+        Ok((out, map, rep))
+    }
+
+    /// Text of design `name` applied to `file` (`m` = "<name>:<file>").
+    fn flat_design(&self, m: &str) -> Result<(String, LineMap, Flat), String> {
+        let (name, file) = m.split_once(':').ok_or("design inválido")?;
+        let ds = self.designs_for(file).ok_or("sem tex-editor.json")?;
+        let (_, tpl) = ds.list.iter().find(|(n, _)| n == name).ok_or_else(|| format!("design {} não existe em tex-editor.json", name))?;
+        let tsrc = self.current_src(tpl).ok_or_else(|| format!("não consegui ler o modelo {}", tpl.display()))?;
+        let abs = self.root.join(file);
+        let from_dir = abs.strip_prefix(&ds.dir).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| file.to_string());
+        let stem = Path::new(file).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let mut src = tsrc.replace("%FILE%", from_dir.trim_end_matches(".tex")).replace("%NAME%", &stem);
+        for (k, v) in self.cur_project().map(|p| p.vars).unwrap_or_default() {
+            src = src.replace(&format!("%{}%", k), &v);
+        }
+        let mut rep = Flat::default();
+        let mut map = LineMap::default();
+        let mut out = String::new();
+        let mut seen = vec![tpl.clone()];
+        self.flatten(&src, &self.rel_of(tpl), &ds.dir, &ds.dir, &mut seen, &mut rep, &mut out, &mut map);
         Ok((out, map, rep))
     }
 
@@ -526,6 +633,11 @@ impl App {
                 let after = &body[ig..];
                 let fa = after.find(']').map(|x| x + 1).unwrap_or(16);
                 let file_arg = after[fa..].find('#').and_then(|h| after[fa + h + 1..].chars().next()).and_then(|c| c.to_digit(10));
+                // caminho montado pela macro: {imagens/sub/#1.png} -> "imagens/sub/#1.png"
+                let path = after[fa..].find('{').and_then(|o| {
+                    let t = &after[fa + o + 1..];
+                    t.find('}').map(|e| t[..e].trim().to_string())
+                }).filter(|t| t.contains('#') && !t.contains('\\'));
                 let opt = default.is_some();
                 let id = file_arg.map(|k| if opt { k as i64 - 2 } else { k as i64 - 1 });
                 let width = default.as_deref().and_then(|d| d.trim().parse::<f64>().ok()).or_else(|| {
@@ -621,7 +733,7 @@ impl App {
                 }
                 // \label{fig:#1}: o número da figura vem do .aux
                 let label = body.find("\\label{").and_then(|a| body[a + 7..].find('}').map(|e| body[a + 7..a + 7 + e].to_string()));
-                out.insert(format!("\\{}", name), json!({"file": f, "nargs": nargs, "opt": opt, "id": id, "default": width.unwrap_or(1.0), "hidden": hidden, "argsty": sty, "label": label, "labelopt": opt, "centered": body.contains("\\begin{center}") || body.contains("\\centering"), "float": body.contains("\\begin{figure") || body.contains("\\begin{table")}));
+                out.insert(format!("\\{}", name), json!({"file": f, "path": path, "nargs": nargs, "opt": opt, "id": id, "default": width.unwrap_or(1.0), "hidden": hidden, "argsty": sty, "label": label, "labelopt": opt, "centered": body.contains("\\begin{center}") || body.contains("\\centering"), "float": body.contains("\\begin{figure") || body.contains("\\begin{table")}));
                 from = be;
             }
         }
@@ -635,7 +747,7 @@ impl App {
             return styles::collect(&styles::gather(&abs, &self.root));
         };
         // packages kept next to the main file are not \input: read them too
-        let dir = self.root.join(&main).parent().map(|p| p.to_path_buf()).unwrap_or(self.root.clone());
+        let dir = self.main_dir(&main);
         let mut all = String::new();
         for l in text.lines().filter(|l| l.trim_start().starts_with("\\usepackage") || l.trim_start().starts_with("\\RequirePackage")) {
             let names = l.rsplit('{').next().unwrap_or("").split('}').next().unwrap_or("");
@@ -654,9 +766,175 @@ impl App {
         if let Some(m) = self.main_choice.get(rel) {
             return Some(m.clone());
         }
+        if let Some(name) = self.design_of(rel) {
+            return Some(format!("{}{}:{}", DESIGN, name, rel));
+        }
+        if let Some(m) = self.auto_main.get(rel) {
+            return Some(m.clone());
+        }
         let m = self.mains_for(rel).into_iter().next()?;
-        self.main_choice.insert(rel.to_string(), m.clone());
+        self.auto_main.insert(rel.to_string(), m.clone());
         Some(m)
+    }
+
+    fn projects(&self) -> Vec<Project> {
+        let Ok(txt) = std::fs::read_to_string(self.root.join("tex-editor.json")) else { return vec![] };
+        let Ok(v) = serde_json::from_str::<Value>(&txt) else { return vec![] };
+        v["projetos"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| {
+                        Some(Project {
+                            name: x["nome"].as_str()?.to_string(),
+                            main: x["conteudo"].as_str()?.to_string(),
+                            design: x["design"].as_str().map(String::from),
+                            vars: x["vars"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn cur_project(&self) -> Option<Project> {
+        let want = self.project.as_deref()?;
+        self.projects().into_iter().find(|p| p.name.eq_ignore_ascii_case(want))
+    }
+
+    /// Content files of a project, in book order: what the body of its main
+    /// file includes (the preamble is left out), with a title and a group.
+    fn project_entries(&self, p: &Project) -> Vec<Value> {
+        let mut out = vec![];
+        let mut seen = vec![];
+        let abs = self.root.join(&p.main);
+        let Some(src) = self.current_src(&abs) else { return out };
+        let body = match src.find("\\begin{document}") {
+            Some(k) => &src[k..],
+            None => &src[..],
+        };
+        let dir = abs.parent().unwrap_or(&self.root).to_path_buf();
+        self.scan_entries(&strip_comments(body), &dir, "", &mut out, &mut seen, 0);
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scan_entries(&self, src: &str, main_dir: &Path, group0: &str, out: &mut Vec<Value>, seen: &mut Vec<String>, depth: usize) {
+        let mut group = group0.to_string();
+        let mut heading = String::new();
+        let mut i = 0;
+        while let Some(k) = src[i..].find('\\') {
+            let a = i + k;
+            let name: String = src[a + 1..].chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+            i = a + 1 + name.len();
+            if name.is_empty() {
+                i += 1;
+                continue;
+            }
+            match name.as_str() {
+                "appendix" => group = "Apêndice".into(),
+                "part" | "chapter" if depth == 0 => {
+                    if let Some((t, e)) = arg_after(src, i) {
+                        group = plain_title(&t);
+                        heading.clear();
+                        i = e;
+                    }
+                }
+                "section" | "subsection" if depth == 0 => {
+                    if let Some((t, e)) = arg_after(src, i) {
+                        let t = plain_title(&t);
+                        heading = if name == "subsection" && !heading.is_empty() { format!("{} · {}", heading.split(" · ").next().unwrap_or(""), t) } else { t };
+                        i = e;
+                    }
+                }
+                "input" | "include" => {
+                    let Some((t, e)) = arg_after(src, i) else { continue };
+                    i = e;
+                    let t = t.trim();
+                    let file = if t.ends_with(".tex") { t.to_string() } else { format!("{}.tex", t) };
+                    let Some(pth) = [main_dir.join(&file), self.root.join(&file)].into_iter().find(|p| p.is_file()) else { continue };
+                    let rel = self.rel_of(&pth);
+                    if seen.contains(&rel) || rel.starts_with('/') || rel.starts_with("..") {
+                        continue;
+                    }
+                    seen.push(rel.clone());
+                    let inner = self.current_src(&pth).map(|x| strip_comments(&x)).unwrap_or_default();
+                    let chapter = inner.find("\\chapter").and_then(|c| arg_after(&inner, c + 8)).map(|x| plain_title(&x.0)).filter(|x| !x.is_empty());
+                    let stem = Path::new(&rel).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    // the file's own first section, when the main gives it no heading
+                    let section = || inner.find("\\section").and_then(|c| arg_after(&inner, c + 8)).map(|x| plain_title(&x.0)).filter(|x| !x.is_empty());
+                    let title = chapter.or_else(|| (!heading.is_empty()).then(|| heading.clone())).or_else(section).unwrap_or(stem);
+                    out.push(json!({"path": rel, "title": title, "group": group}));
+                    if depth < 3 {
+                        self.scan_entries(&inner, main_dir, &group, out, seen, depth + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Files for the side bar: the project's content files, or every .tex.
+    fn listing(&self) -> Value {
+        if let Some(p) = self.cur_project() {
+            let entries = self.project_entries(&p);
+            let files: Vec<&Value> = entries.iter().map(|e| &e["path"]).collect();
+            return json!({"files": files, "entries": entries, "project": p.name});
+        }
+        let mut files = vec![];
+        walk(&self.root, &self.root, &mut files);
+        json!({"files": files, "entries": null, "project": null})
+    }
+
+    /// tex-editor.json in the folder of `rel` or above (up to the root).
+    fn designs_for(&self, rel: &str) -> Option<Designs> {
+        let mut dir = self.root.join(rel).parent().map(|p| p.to_path_buf());
+        while let Some(d) = dir {
+            if !d.starts_with(&self.root) {
+                break;
+            }
+            let cfg = d.join("tex-editor.json");
+            if let Ok(txt) = std::fs::read_to_string(&cfg) {
+                let v: Value = match serde_json::from_str(&txt) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("tex-editor.json inválido ({}): {}", cfg.display(), e);
+                        return None;
+                    }
+                };
+                let list = v["designs"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| Some((x["name"].as_str()?.to_string(), d.join(x["template"].as_str()?)))).collect())
+                    .unwrap_or_default();
+                return Some(Designs { dir: d, default: v["default"].as_str().map(String::from), list });
+            }
+            if d == self.root {
+                break;
+            }
+            dir = d.parent().map(|p| p.to_path_buf());
+        }
+        None
+    }
+
+    /// Design that compiles `rel`: the chosen one, else the project default.
+    /// None for main files (they already have their own preamble).
+    fn design_of(&self, rel: &str) -> Option<String> {
+        let ds = self.designs_for(rel)?;
+        if self.current_src(&self.root.join(rel)).map_or(true, |s| s.contains("\\documentclass")) {
+            return None;
+        }
+        let pick = |want: &str| ds.list.iter().find(|(n, _)| n.eq_ignore_ascii_case(want)).map(|(n, _)| n.clone());
+        self.design.as_deref().and_then(pick).or_else(|| ds.default.as_deref().and_then(pick)).or_else(|| ds.list.first().map(|(n, _)| n.clone()))
+    }
+
+    /// Folder a main compiles from.
+    fn main_dir(&self, main: &str) -> PathBuf {
+        if let Some(file) = main.strip_prefix(DESIGN).and_then(|m| m.split_once(':')).map(|x| x.1) {
+            if let Some(ds) = self.designs_for(file) {
+                return ds.dir;
+            }
+        }
+        self.root.join(main).parent().unwrap_or(&self.root).to_path_buf()
     }
 
     fn doc(&mut self, body: &Value) -> Result<&mut Doc, (u16, String)> {
@@ -672,15 +950,27 @@ impl App {
         let root = self.root.clone();
         match name {
             "init" => {
-                let mut files = vec![];
-                walk(&root, &root, &mut files);
-                Ok(json!({"root": root.to_string_lossy(), "files": files, "initial": self.initial}))
+                let mut r = self.listing();
+                r["root"] = json!(root.to_string_lossy());
+                r["initial"] = json!(self.initial);
+                r["projects"] = json!(self.projects().into_iter().map(|p| p.name).collect::<Vec<_>>());
+                Ok(r)
             }
             "files" => {
-                let mut files = vec![];
-                walk(&root, &root, &mut files);
+                let mut r = self.listing();
                 let dirty: Vec<&String> = self.docs.iter().filter(|(_, d)| d.src != d.disk).map(|(k, _)| k).collect();
-                Ok(json!({"files": files, "dirty": dirty}))
+                r["dirty"] = json!(dirty);
+                Ok(r)
+            }
+            "setproject" => {
+                // "" = no project: every .tex of the folder
+                let want = s_field(&body, "project")?.to_string();
+                self.project = (!want.is_empty()).then_some(want);
+                if let Some(p) = self.cur_project() {
+                    self.design = p.design.clone();
+                }
+                self.main_choice.clear();
+                Ok(self.listing())
             }
             "open" => {
                 let rel = safe_rel(s_field(&body, "path")?)?;
@@ -890,7 +1180,17 @@ impl App {
                 let rel = safe_rel(s_field(&body, "path")?)?;
                 let mains = self.mains_for(&rel);
                 let main = self.main_of(&rel);
-                Ok(json!({"mains": mains, "main": main}))
+                let designs: Vec<String> = match (self.designs_for(&rel), self.design_of(&rel)) {
+                    (Some(ds), Some(_)) => ds.list.into_iter().map(|(n, _)| n).collect(),
+                    _ => vec![],
+                };
+                Ok(json!({"mains": mains, "main": main, "designs": designs, "design": self.design_of(&rel)}))
+            }
+            "setdesign" => {
+                // the design applies to every file: forget the mains picked by hand
+                self.design = Some(s_field(&body, "design")?.to_string());
+                self.main_choice.clear();
+                Ok(json!({"design": self.design}))
             }
             "setmain" => {
                 let rel = safe_rel(s_field(&body, "path")?)?;
@@ -914,7 +1214,7 @@ impl App {
                         snaps.insert(f.clone(), s);
                     }
                 }
-                let main_dir = self.root.join(&main).parent().unwrap_or(&self.root).to_path_buf();
+                let main_dir = self.main_dir(&main);
                 build::submit(&self.builds, build::Job { main: main.clone(), main_dir, text, map, snapshots: snaps });
                 self.build_status(&main)
             }
@@ -1346,7 +1646,25 @@ fn main() {
         return;
     }
     let no_open = args.iter().any(|a| a == "--no-open");
-    let arg = args.iter().find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| ".".into());
+    // --design v6 or --design=v6
+    let mut design = None;
+    let mut project: Option<String> = None;
+    let mut rest = vec![];
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--design" {
+            design = it.next().cloned();
+        } else if let Some(d) = a.strip_prefix("--design=") {
+            design = Some(d.to_string());
+        } else if a == "--projeto" || a == "--project" {
+            project = it.next().cloned();
+        } else if let Some(d) = a.strip_prefix("--projeto=").or_else(|| a.strip_prefix("--project=")) {
+            project = Some(d.to_string());
+        } else {
+            rest.push(a.clone());
+        }
+    }
+    let arg = rest.iter().find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| ".".into());
     let mut path = PathBuf::from(&arg);
     if !path.exists() && arg.starts_with('/') && cfg!(windows) {
         path = PathBuf::from(format!("\\\\wsl.localhost\\Ubuntu{}", arg.replace('/', "\\")));
@@ -1376,7 +1694,18 @@ fn main() {
     if !no_open {
         open_window(&url);
     }
-    let mut app = App { root, docs: HashMap::new(), token, initial, builds: Builds::default(), main_choice: HashMap::new() };
+    let mut app = App { root, docs: HashMap::new(), token, initial, builds: Builds::default(), main_choice: HashMap::new(), auto_main: HashMap::new(), design: None, project: None };
+    // project: the one asked for, else the first of tex-editor.json
+    app.project = project.or_else(|| app.projects().first().map(|p| p.name.clone()));
+    if let Some(p) = app.cur_project() {
+        app.design = p.design.clone();
+    } else if app.project.is_some() {
+        eprintln!("Projeto não encontrado em tex-editor.json: {}", app.project.as_deref().unwrap_or(""));
+        app.project = None;
+    }
+    if design.is_some() {
+        app.design = design;
+    }
     for req in server.incoming_requests() {
         handle(&mut app, req);
     }

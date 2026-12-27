@@ -38,13 +38,15 @@ button { font: inherit; }
 #title { font-weight: 600; display: flex; align-items: center; gap: 6px; max-width: 34vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #dirty { width: 8px; height: 8px; border-radius: 50%; }
 #dirty.on { background: #e08a00; }
-#style { height: 30px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 6px; font: inherit; }
+#style, #design { height: 30px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 6px; font: inherit; }
 #status { color: var(--muted); font-size: 12px; margin-right: 8px; }
 #banner { background: #fff4d6; border-bottom: 1px solid #f0d58a; padding: 8px 14px; display: flex; gap: 10px; align-items: center; }
 
 #main { flex: 1; display: flex; min-height: 0; }
 #files { width: 260px; border-right: 1px solid var(--line); background: var(--chrome); display: flex; flex-direction: column; }
 #files.hide { display: none; }
+#project { margin: 8px 8px 0; height: 30px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 6px; font: inherit; font-weight: 600; }
+#tree .f .fp { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 #filter { margin: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 #tree { overflow: auto; flex: 1; padding: 0 4px 12px; font-size: 13px; }
 #tree .dir { color: var(--muted); padding: 6px 8px 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }

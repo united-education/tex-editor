@@ -15,7 +15,50 @@ tex-editor path/to/project/main.tex   # a single file
 The command opens the browser at `http://localhost:7357` (on Windows/WSL,
 an Edge window in app mode; on Linux, `xdg-open`).
 Options: `--no-open` (don't open a window), `TEX_EDITOR_PORT=8000` (another
-port). The process keeps running in the terminal; Ctrl+C stops it.
+port), `--design NAME` (open with that design, see below). The process keeps
+running in the terminal; Ctrl+C stops it.
+
+### Designs
+
+A project can offer several layouts for the same files. Put a
+`tex-editor.json` in the project folder:
+
+```json
+{
+  "default": "V6",
+  "designs": [
+    { "name": "Standard", "template": "designs/standard.tex" },
+    { "name": "V6", "template": "designs/v6.tex" }
+  ]
+}
+```
+
+Each template is a whole `.tex` document with `\input{%FILE%}` where the
+open file goes (`%FILE%` is its path from the folder of `tex-editor.json`,
+without `.tex`; `%NAME%` is just its name). It compiles from that folder.
+The **Design** selector in the toolbar switches between them (and still
+lists the main files that include the open file); `--design v6` picks one at
+start. Files that have their own `\documentclass` keep compiling themselves.
+You always edit the original file: the design only changes how it is
+compiled and drawn.
+
+### Projects
+
+The same `tex-editor.json` can list projects: books made from a main file.
+
+```json
+"projetos": [
+  { "nome": "Volume 1", "conteudo": "main-vol1.tex", "design": "V6",
+    "vars": { "VOLUME": "1" } }
+]
+```
+
+Opening the folder opens the first project (or `--projeto "Volume 1"`). The
+side bar then lists only what the body of that main file includes, in book
+order, grouped by part and named by each chapter's title; the preamble,
+wrappers and generated files stay out of it. The selector at the top of the
+side bar switches projects, or shows **All files**. The project sets the
+design, and its `vars` fill `%VOLUME%` and the like in the design templates.
 
 ## What you can do
 

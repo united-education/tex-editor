@@ -48,7 +48,7 @@ function setBuildStatus(st) {
   else if (st.failed) { b.textContent = '⚠ Compile error'; b.classList.add('err'); }
   else if (st.ok_seq) { b.textContent = `${st.pages} pp. · ${(st.ms / 1000).toFixed(0)} s`; b.classList.add('ok'); }
   else b.textContent = '—';
-  b.title = st.main ? 'Compiles ' + st.main : '';
+  b.title = st.main ? 'Compiles ' + mainLabel(st.main) : '';
   markErrors();
   refreshPlay();
 }
@@ -1025,10 +1025,52 @@ function markErrors() {
   }
 }
 
+// A main is a .tex file or a design applied to the open file ("design:V6:capitulos/x.tex").
+function mainLabel(m) {
+  const d = /^design:([^:]*):/.exec(m || '');
+  return d ? `design ${d[1]}` : m;
+}
+
+// Options: the project's designs (tex-editor.json), then the files with
+// \documentclass that include this one. Returns how many there are.
+async function fillDesigns(s) {
+  s.textContent = '';
+  let r;
+  try { r = await api('mains', { path: S.path }); } catch (_) { return 0; }
+  const cur = r.main || '';
+  for (const d of r.designs || []) {
+    const o = el('option', '', d); o.value = 'd:' + d;
+    if (cur.startsWith(`design:${d}:`)) o.selected = true;
+    s.append(o);
+  }
+  const files = r.mains || [];
+  if (files.length) {
+    const g = r.designs && r.designs.length ? el('optgroup') : s;
+    if (g !== s) { g.label = 'Main file'; s.append(g); }
+    for (const m of files) { const o = el('option', '', m); o.value = 'm:' + m; if (m === cur) o.selected = true; g.append(o); }
+  }
+  s.onchange = async () => {
+    const v = s.value;
+    if (v.startsWith('d:')) await api('setdesign', { design: v.slice(2) });
+    else await api('setmain', { path: S.path, main: v.slice(2) });
+    PG.seq = 0; PG.pdfSeq = 0; PG.layout = null;
+    if (s !== $('#design')) refreshDesign();
+    scheduleBuild(10);
+  };
+  return (r.designs || []).length + files.length;
+}
+
+async function refreshDesign() {
+  const s = $('#design');
+  const n = await fillDesigns(s);
+  // only worth showing when there is a choice to make
+  s.hidden = n < 2;
+}
+
 function showBuildInfo() {
   const st = PG.status || {};
   const box = el('div', 'buildinfo');
-  if (st.main) box.append(el('div', '', `Main file built: ${st.main}`));
+  if (st.main) box.append(el('div', '', `Main file built: ${mainLabel(st.main)}`));
   if (st.tectonic === false) box.append(el('div', 'warn', 'tectonic is not installed.'));
   if (st.failed) {
     for (const er of st.errors || []) {
@@ -1043,14 +1085,8 @@ function showBuildInfo() {
   }
   const sel = el('div', 'mainsel');
   box.append(sel);
-  api('mains', { path: S.path }).then(r => {
-    if (!r.mains || r.mains.length < 2) return;
-    sel.append(el('span', '', 'Compile with: '));
-    const s = el('select');
-    for (const m of r.mains) { const o = el('option', '', m); o.value = m; if (m === r.main) o.selected = true; s.append(o); }
-    s.onchange = async () => { await api('setmain', { path: S.path, main: s.value }); PG.seq = 0; PG.pdfSeq = 0; scheduleBuild(10); };
-    sel.append(s);
-  }).catch(() => {});
+  const s = el('select');
+  fillDesigns(s).then(n => { if (n >= 2) sel.append(el('span', '', 'Compile with: '), s); });
   if (st.log) { const pre = el('pre', 'log', st.log); box.append(pre); }
   modal({ title: 'Compile', readOnlyHtml: box });
 }
@@ -1120,6 +1156,7 @@ function compileNow() {
 }
 
 hooks.open.push(() => {
+  refreshDesign();
   PG.layout = null; PG.seq = 0; PG.pdfSeq = 0; PG.rects = null; PG.focusIds = null; PG.lastFocusUnit = null;
   PG.keys = null; PG.keysSeq = null; PG.moved = [];
   $('#pages-list').textContent = '';

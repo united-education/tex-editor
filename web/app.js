@@ -188,7 +188,9 @@ function renderMacro(n) {
   if (!M) return drawMacro(e, n);
   if (fileArg && fileArg.raw != null && (M || /imag|fig|graphic/i.test(n.name)) && /^[\w./-]+$/.test(fileArg.raw.trim())) {
     const img = el('img', 'mimg');
-    img.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(fileArg.raw.trim())}`;
+    // a macro pode montar o caminho (imagens/sub/#1.png): usa o mesmo caminho
+    const imgName = M && M.path ? M.path.replace(/#\d/, fileArg.raw.trim()) : fileArg.raw.trim();
+    img.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(imgName)}`;
     img.onerror = () => {
       // no file: the PDF shows the placeholder with the description, so it reappears
       e.querySelectorAll('.marg.mhide').forEach(x => x.classList.remove('mhide'));
@@ -1527,20 +1529,60 @@ function renderTree() {
   const q = $('#filter').value.trim().toLowerCase();
   const tree = $('#tree');
   tree.textContent = '';
-  let lastDir = null;
-  for (const f of S.files) {
-    if (q && !f.toLowerCase().includes(q)) continue;
-    const i = f.lastIndexOf('/');
-    const dir = i >= 0 ? f.slice(0, i) : '';
-    if (dir !== lastDir) { tree.append(el('div', 'dir', dir || '/')); lastDir = dir; }
-    const e = el('div', 'f', f.slice(i + 1));
+  const item = (f, label, sub) => {
+    const e = el('div', 'f', label);
+    if (sub) e.append(el('span', 'fp', sub));
     e.dataset.path = f;
     e.title = f;
     if (f === S.path) e.classList.add('cur');
     if (S.dirtyFiles.has(f)) e.classList.add('dirty');
     e.onclick = () => openFile(f);
     tree.append(e);
+  };
+  // a project lists its content files in book order, grouped by part
+  if (S.entries) {
+    let lastGroup = null;
+    for (const x of S.entries) {
+      if (q && !(x.title + ' ' + x.path + ' ' + x.group).toLowerCase().includes(q)) continue;
+      if (x.group !== lastGroup) { tree.append(el('div', 'dir', x.group || 'Início')); lastGroup = x.group; }
+      item(x.path, x.title, x.path.split('/').pop().replace(/\.tex$/, ''));
+    }
+    return;
   }
+  let lastDir = null;
+  for (const f of S.files) {
+    if (q && !f.toLowerCase().includes(q)) continue;
+    const i = f.lastIndexOf('/');
+    const dir = i >= 0 ? f.slice(0, i) : '';
+    if (dir !== lastDir) { tree.append(el('div', 'dir', dir || '/')); lastDir = dir; }
+    item(f, f.slice(i + 1));
+  }
+}
+
+function applyListing(r) {
+  S.files = r.files || [];
+  S.entries = r.entries || null;
+}
+
+// Projects of tex-editor.json; "All files" lists every .tex of the folder.
+function setupProjects(names, cur) {
+  const s = $('#project');
+  s.textContent = '';
+  if (!names || !names.length) { s.hidden = true; return; }
+  for (const n of names) { const o = el('option', '', n); o.value = n; s.append(o); }
+  const all = el('option', '', 'All files'); all.value = ''; s.append(all);
+  s.value = cur || '';
+  s.hidden = false;
+  s.onchange = async () => {
+    try {
+      await commitDirty(false);
+      const r = await api('setproject', { project: s.value });
+      applyListing(r);
+      renderTree();
+      if (S.files.length && !S.files.includes(S.path)) openFile(S.files[0]);
+      else if (S.path) openFile(S.path);
+    } catch (e) { toast(e.message, true); }
+  };
 }
 
 let openSeq = 0;
@@ -1643,7 +1685,7 @@ async function saveAs() {
   const run = async (to, mode, overwrite) => {
     try {
       const r = await api('saveas', { path: S.path, to, mode, overwrite });
-      if (r.files) S.files = r.files;
+      if (r.files) applyListing(r);
       if (mode === 'flat') {
         renderTree();
         let msg = `Generated ${r.written} with ${r.inlined.length} included file(s).`;
@@ -1771,7 +1813,8 @@ async function init() {
   for (let i = 0; i < 40 && !window.katex; i++) await new Promise(r => setTimeout(r, 50));
 
   const r = await api('init');
-  S.files = r.files;
+  applyListing(r);
+  setupProjects(r.projects, r.project);
   let last = null;
   try { last = localStorage.getItem('tex-editor:last'); } catch (_) { /* no storage */ }
   const first = r.initial || (last && S.files.includes(last) ? last : null) || S.files[0];

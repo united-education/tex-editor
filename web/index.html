@@ -46,6 +46,7 @@
   <button class="tb wide" id="b-source" title="Show the .tex source alongside">Source</button>
   <button class="tb wide" id="b-diff" title="See what changed since the last save">Changes</button>
   <div class="grow"></div>
+  <select id="design" title="Design: the layout the page is compiled and drawn with" hidden></select>
   <button id="b-build" class="play" disabled>▶ Compile</button>
   <button id="build" class="build" title="Compile status">—</button>
   <span id="status"></span>
@@ -56,6 +57,7 @@
 <div id="banner" hidden></div>
 <main id="main">
   <aside id="files">
+    <select id="project" title="Project: shows only the files of that book" hidden></select>
     <input id="filter" placeholder="Filter files…" spellcheck="false">
     <div id="tree"></div>
   </aside>

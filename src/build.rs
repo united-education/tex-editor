@@ -29,7 +29,7 @@ fn job_file(dir: &Path, ext: &str) -> PathBuf {
 
 /// Primeira linha do arquivo compilado: escreve no .log as medidas da página
 /// (em pt), já com o geometry aplicado.
-pub const GEOM_PROBE: &str = "\\makeatletter\\ifdefined\\AddToHook\\AddToHook{begindocument/end}{\\typeout{TEXEDG \\strip@pt\\textwidth\\space\\strip@pt\\textheight\\space\\f@size\\space\\strip@pt\\dimexpr\\baselineskip\\relax\\space\\strip@pt\\parindent\\space\\strip@pt\\dimexpr\\parskip\\relax}\\typeout{TEXEDM \\strip@pt\\dimexpr1in+\\voffset+\\topmargin+\\headheight+\\headsep\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\oddsidemargin\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\evensidemargin\\relax\\space\\strip@pt\\paperwidth\\space\\strip@pt\\paperheight}\\typeout{TEXEDF \\fontname\\font}{\\bfseries\\typeout{TEXEDB \\fontname\\font}}{\\itshape\\typeout{TEXEDI \\fontname\\font}}{\\bfseries\\itshape\\typeout{TEXEDZ \\fontname\\font}}}\\fi\\makeatother\n";
+pub const GEOM_PROBE: &str = "\\makeatletter\\ifdefined\\AddToHook\\AddToHook{begindocument/end}{\\typeout{TEXEDG \\strip@pt\\textwidth\\space\\strip@pt\\textheight\\space\\f@size\\space\\strip@pt\\dimexpr\\baselineskip\\relax\\space\\strip@pt\\parindent\\space\\strip@pt\\dimexpr\\parskip\\relax}\\typeout{TEXEDM \\strip@pt\\dimexpr1in+\\voffset+\\topmargin+\\headheight+\\headsep\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\oddsidemargin\\relax\\space\\strip@pt\\dimexpr1in+\\hoffset+\\evensidemargin\\relax\\space\\strip@pt\\paperwidth\\space\\strip@pt\\paperheight}\\typeout{TEXEDF \\fontname\\font}{\\bfseries\\typeout{TEXEDB \\fontname\\font}}{\\itshape\\typeout{TEXEDI \\fontname\\font}}{\\bfseries\\itshape\\typeout{TEXEDZ \\fontname\\font}}{\\sffamily\\typeout{TEXEDS \\fontname\\font}}}\\fi\\makeatother\n";
 
 /// Vai na mesma linha do GEOM_PROBE: põe as imagens em modo draft (caixa do
 /// mesmo tamanho, sem embutir o arquivo). O editor desenha as imagens a partir
@@ -42,6 +42,44 @@ pub fn draft_images() -> &'static str {
     } else {
         "\\AtBeginDocument{\\expandafter\\ifx\\csname KV@Gin@draft\\endcsname\\relax\\else\\setkeys{Gin}{draft}\\fi}"
     }
+}
+
+/// Vai na mesma linha do GEOM_PROBE: cada \\includegraphics escreve em
+/// `<job>.img` onde caiu na página (\\pdfsavepos, resolvido ao enviar a
+/// página), seu tamanho, a largura da linha ali e o arquivo. A página do
+/// editor é o PDF; com isso ela põe as imagens (o PDF as tem como molduras
+/// vazias, ver draft_images) e as alças para mudar a largura.
+pub const IMG_PROBE: &str = "\\makeatletter\\ifdefined\\pdfsavepos\\AtBeginDocument{\\newwrite\\texed@img\\immediate\\openout\\texed@img=\\jobname.img\\relax\\ifcsname includegraphics\\space\\endcsname\\expandafter\\let\\expandafter\\texed@IG\\csname includegraphics\\space\\endcsname\\else\\let\\texed@IG\\includegraphics\\fi\\def\\texed@pg{\\ifdefined\\ReadonlyShipoutCounter\\ReadonlyShipoutCounter\\else\\c@page\\fi}\\def\\texed@a#1{\\@ifnextchar[{\\texed@b{#1}}{\\texed@b{#1}[]}}\\def\\texed@b#1[#2]#3{\\setbox\\z@\\hbox{\\ifx\\relax#2\\relax\\texed@IG#1{#3}\\else\\texed@IG#1[#2]{#3}\\fi}\\edef\\texed@w{\\noexpand\\write\\texed@img{\\the\\wd\\z@\\space\\the\\ht\\z@\\space\\the\\dp\\z@\\space\\the\\linewidth\\space\\noexpand\\the\\noexpand\\pdflastxpos\\space\\noexpand\\the\\noexpand\\pdflastypos\\space\\noexpand\\the\\texed@pg\\space\\detokenize{#3}}}\\pdfsavepos\\texed@w\\box\\z@}\\DeclareRobustCommand\\includegraphics{\\leavevmode\\@ifstar{\\texed@a*}{\\texed@a{}}}}\\fi\\makeatother";
+
+/// An image as it came out in the PDF (bp, from the top left of the page).
+#[derive(Clone, serde::Serialize)]
+pub struct Img {
+    pub p: u32,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    /// \\linewidth where it is, in bp
+    pub lw: f32,
+    pub file: String,
+}
+
+/// Lines of `<job>.img`: "W H D LW X Y SHIPPED file" (pt, pt, pt, pt, sp, sp).
+fn images_of(txt: &str, page_h: f32, page_base: i64) -> Vec<Img> {
+    let bp = |pt: f32| pt * 72.0 / 72.27;
+    let pt = |s: &str| s.trim_end_matches("pt").parse::<f32>().ok();
+    txt.lines()
+        .filter_map(|l| {
+            let mut it = l.splitn(8, ' ');
+            let (w, h, d, lw) = (pt(it.next()?)?, pt(it.next()?)?, pt(it.next()?)?, pt(it.next()?)?);
+            let x: f32 = it.next()?.parse().ok()?;
+            let y: f32 = it.next()?.parse().ok()?;
+            let shipped: i64 = it.next()?.parse().ok()?;
+            let file = it.next()?.trim().to_string();
+            let (x, base) = (bp(x / 65536.0), page_h - bp(y / 65536.0));
+            Some(Img { p: (shipped + page_base).max(1) as u32, x0: x, y0: base - bp(h), x1: x + bp(w), y1: base + bp(d), lw: bp(lw), file })
+        })
+        .collect()
 }
 
 /// Medidas da página, em pt.
@@ -71,6 +109,31 @@ fn geom_of(log: &str) -> Option<Geom> {
 
 /// Fonts of the body text (regular, bold, italic, bold italic) as TeX names
 /// them: a file ("lmsans10-regular") or an installed family ("Inter").
+/// Font files the document loads from its own folders (fontspec `Path=`),
+/// by name without extension: served to the page under /font/.
+pub static PROJECT_FONTS: std::sync::LazyLock<Mutex<HashMap<String, PathBuf>>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Names for the page: a file of the project ("../fontes/x-regular.otf",
+/// relative to the main's folder) is registered and goes by "x-regular";
+/// a name of tectonic's cache or of the system goes as it is.
+fn page_fonts(raw: Vec<String>, main_dir: &Path) -> Vec<String> {
+    raw.into_iter()
+        .map(|f| {
+            let p = Path::new(&f);
+            let is_file = f.contains('/') || f.ends_with(".otf") || f.ends_with(".ttf");
+            if !is_file {
+                return f;
+            }
+            let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let abs = main_dir.join(p);
+            if abs.is_file() {
+                PROJECT_FONTS.lock().unwrap().insert(stem.clone(), abs);
+            }
+            stem
+        })
+        .collect()
+}
+
 fn fonts_of(log: &str) -> Vec<String> {
     let one = |tag: &str| {
         let l = log.lines().find_map(|l| l.strip_prefix(tag))?.trim().trim_start_matches('"');
@@ -78,9 +141,9 @@ fn fonts_of(log: &str) -> Vec<String> {
             Some(r) => r.split(']').next().unwrap_or(""),
             None => l.split(['/', ':', '"']).next().unwrap_or("").split(" at ").next().unwrap_or(""),
         };
-        Some(name.rsplit('/').next().unwrap_or("").trim().to_string())
+        Some(name.trim().to_string())
     };
-    ["TEXEDF ", "TEXEDB ", "TEXEDI ", "TEXEDZ "].iter().map(|t| one(t).unwrap_or_default()).collect()
+    ["TEXEDF ", "TEXEDB ", "TEXEDI ", "TEXEDZ ", "TEXEDS "].iter().map(|t| one(t).unwrap_or_default()).collect()
 }
 
 impl LineMap {
@@ -148,6 +211,7 @@ pub struct BuildResult {
     /// rel -> line -> boxes and rules of any size (to cut a block out of the PDF)
     pub full: HashMap<String, HashMap<u32, Vec<Rect>>>,
     pub lists: Lists,
+    pub images: Vec<Img>,
 }
 
 /// Contents of the consecutive `{..}` groups at the start of `s`.
@@ -400,7 +464,7 @@ fn run(job: &Job, seq: u64) -> Result<(BuildResult, String), (Vec<BuildError>, S
     let aux = std::fs::read_to_string(job_file(&dir, "aux")).unwrap_or_default();
     let texlog = std::fs::read(job_file(&dir, "log")).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
     Ok((
-        BuildResult { seq, main: job.main.clone(), pdf, pages, page_w, page_h, hits, bases, snapshots: job.snapshots.clone(), ms: t0.elapsed().as_millis(), geom, labels: aux_labels(&aux), label_pages: aux_pages(&aux), cites: aux_cites(&aux), toc: aux_toc(&aux), fonts: fonts_of(&texlog), full, lists },
+        BuildResult { seq, main: job.main.clone(), pdf, pages, page_w, page_h, hits, bases, snapshots: job.snapshots.clone(), ms: t0.elapsed().as_millis(), geom, labels: aux_labels(&aux), label_pages: aux_pages(&aux), cites: aux_cites(&aux), toc: aux_toc(&aux), fonts: page_fonts(fonts_of(&texlog), &job.main_dir), full, lists, images: images_of(&std::fs::read_to_string(job_file(&dir, "img")).unwrap_or_default(), page_h, 0) },
         tail(&log),
     ))
 }
@@ -658,6 +722,9 @@ mod tests {
     #[test]
     fn font_names() {
         let log = "TEXEDF \"[lmsans10-regular]:mapping=tex-text;\" at 10.0pt\nTEXEDB \"Helvetica Neue/B:mapping=tex-text;\" at 9pt\nTEXEDI cmti10 at 11pt\n";
-        assert_eq!(fonts_of(log), ["lmsans10-regular", "Helvetica Neue", "cmti10", ""]);
+        assert_eq!(fonts_of(log), ["lmsans10-regular", "Helvetica Neue", "cmti10", "", ""]);
+        let log = "TEXEDF \"[../fontes/tex-gyre-heros/texgyreheros-regular.otf]/OT:script=latn;\" at 10.0pt\n";
+        assert_eq!(fonts_of(log)[0], "../fontes/tex-gyre-heros/texgyreheros-regular.otf");
+        assert_eq!(page_fonts(fonts_of(log), Path::new("/nao/existe"))[0], "texgyreheros-regular");
     }
 }

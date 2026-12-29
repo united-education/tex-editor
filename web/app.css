@@ -38,14 +38,14 @@ button { font: inherit; }
 #title { font-weight: 600; display: flex; align-items: center; gap: 6px; max-width: 34vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #dirty { width: 8px; height: 8px; border-radius: 50%; }
 #dirty.on { background: #e08a00; }
-#style, #design { height: 30px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 6px; font: inherit; }
+#style { height: 30px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 6px; font: inherit; }
 #status { color: var(--muted); font-size: 12px; margin-right: 8px; }
 #banner { background: #fff4d6; border-bottom: 1px solid #f0d58a; padding: 8px 14px; display: flex; gap: 10px; align-items: center; }
 
 #main { flex: 1; display: flex; min-height: 0; }
 #files { width: 260px; border-right: 1px solid var(--line); background: var(--chrome); display: flex; flex-direction: column; }
 #files.hide { display: none; }
-#project { margin: 8px 8px 0; height: 30px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 6px; font: inherit; font-weight: 600; }
+#book { margin: 8px 8px 0; height: 30px; border: 1px solid var(--line); border-radius: 6px; background: #fff; padding: 0 6px; font: inherit; font-weight: 600; }
 #tree .f .fp { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 #filter { margin: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
 #tree { overflow: auto; flex: 1; padding: 0 4px 12px; font-size: 13px; }
@@ -541,3 +541,44 @@ body.pageview #page .blk.heading + :is(.silent, .comment, .glue, .setup) + :is(.
 #page .doc-title { text-align: center; text-indent: 0; padding: 1.5em 0; }
 #page .doc-title .dt-t { font-size: 1.7em; line-height: 1.25; margin-bottom: .7em; }
 #page .doc-title .dt-a, #page .doc-title .dt-d { font-size: 1.15em; margin-bottom: .5em; }
+/* heading drawn by a document macro (chapter panel): the PDF's picture of it;
+   the text appears for editing while the caret is in it */
+body.pageview #page .blk.heading.drawn:has(> .hcrop.cropped):not(:focus) { font-size: 0 !important; caret-color: transparent; }
+body.pageview #page .blk.heading.drawn:has(> .hcrop.cropped):not(:focus) > .hnum { display: none; }
+body.pageview #page .blk.heading.drawn:focus > .hcrop, #page .blk.heading.drawn > .hcrop:not(.cropped), body:not(.pageview) #page .hcrop { display: none; }
+body.pageview #page .blk.heading.drawn > .hcrop { display: block; line-height: 0; cursor: text; }
+
+/* real page: the compiled PDF of the open file, images laid over it */
+#pdfview { display: none; }
+body.realpage #pdfview { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+body.realpage #page { display: none; }
+.pv-pg { position: relative; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.18), 0 4px 14px rgba(0,0,0,.06); cursor: text; flex: none; }
+.pv-cv { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pv-n { position: absolute; top: 4px; right: -34px; font: 11px Inter, sans-serif; color: #8a9099; }
+.pv-ov { position: absolute; inset: 0; }
+.pv-img { position: absolute; background: #fff; cursor: default; }
+.pv-img img { width: 100%; height: 100%; display: block; }
+.pv-img.frame { background: transparent; }
+.pv-img:hover, .pv-img.sizing { outline: 2px solid #2f7de1; outline-offset: 1px; }
+.pv-img.pending { opacity: .55; }
+.pv-handle { position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; border-radius: 3px; background: #2f7de1; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); cursor: nwse-resize; display: none; touch-action: none; }
+.pv-img:hover .pv-handle, .pv-img.sizing .pv-handle { display: block; }
+.pv-pct { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); background: rgba(20,30,45,.82); color: #fff; font: 12px Inter, sans-serif; padding: 2px 7px; border-radius: 4px; white-space: nowrap; display: none; pointer-events: none; }
+.pv-img:hover .pv-pct, .pv-img.sizing .pv-pct { display: block; }
+#pv-banner { position: sticky; top: -28px; z-index: 5; margin: -10px auto 14px; max-width: 720px; background: #fff7e0; border: 1px solid #f0d48a; color: #6b5310; font: 13px Inter, sans-serif; padding: 7px 12px; border-radius: 6px; text-align: center; }
+body.realpage #pages, body.realpage #split-pages, body.realpage #props { display: none !important; }
+
+/* editing a passage over the real page */
+.pv-edit { position: absolute; z-index: 20; background: #fff; border: 2px solid #2f7de1; border-radius: 6px; box-shadow: 0 6px 28px rgba(0,0,0,.25); padding: 10px 12px 8px; font-family: var(--f-body); line-height: 1.3; cursor: auto; }
+.pv-edit .pv-blk { outline: none; margin: 0; text-indent: 0; text-align: justify; hyphens: auto; min-height: 1.3em; }
+.pv-edit .pv-foot { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 8px; font: 12px Inter, sans-serif; }
+.pv-edit .pv-foot .hint { margin-right: auto; color: #7a828c; }
+.pg { position: relative; }
+.pg-img { position: absolute; background: #fff; pointer-events: none; }
+#pv-banner button { margin-left: 8px; }
+/* columns of the preamble (multicols): items don't split between columns */
+#page .env-b.cols > * { break-inside: avoid; }
+#page .env-b.cols { column-fill: balance; }
+/* a page break inside columns: the columns end on that page and start again
+   on the next one, as multicol does */
+#page .env-b.cols .pband, #page .env-b.cols > .pgx, #page .env-b.cols .pv-top { column-span: all; }

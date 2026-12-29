@@ -15,50 +15,35 @@ tex-editor path/to/project/main.tex   # a single file
 The command opens the browser at `http://localhost:7357` (on Windows/WSL,
 an Edge window in app mode; on Linux, `xdg-open`).
 Options: `--no-open` (don't open a window), `TEX_EDITOR_PORT=8000` (another
-port), `--design NAME` (open with that design, see below). The process keeps
-running in the terminal; Ctrl+C stops it.
+port), `--livro NAME` (open that book, see below). The process keeps running
+in the terminal; Ctrl+C stops it.
 
-### Designs
+### Books
 
-A project can offer several layouts for the same files. Put a
-`tex-editor.json` in the project folder:
+A folder can hold several books. Each one is a `.json` in a `tex-editor/`
+folder inside the project folder:
 
 ```json
 {
-  "default": "V6",
-  "designs": [
-    { "name": "Standard", "template": "designs/standard.tex" },
-    { "name": "V6", "template": "designs/v6.tex" }
-  ]
+  "nome": "PAS1 Volume 1",
+  "principal": "main-vol1.tex",
+  "arquivos": ["capitulos/cap00.tex", "capitulos/p1-mat.tex", "capitulos/p1-fis.tex"]
 }
 ```
 
-Each template is a whole `.tex` document with `\input{%FILE%}` where the
-open file goes (`%FILE%` is its path from the folder of `tex-editor.json`,
-without `.tex`; `%NAME%` is just its name). It compiles from that folder.
-The **Design** selector in the toolbar switches between them (and still
-lists the main files that include the open file); `--design v6` picks one at
-start. Files that have their own `\documentclass` keep compiling themselves.
-You always edit the original file: the design only changes how it is
-compiled and drawn.
+Paths are relative to the project folder (the parent of `tex-editor/`).
+Opening the folder opens the first book (files are sorted by name, so
+`1-volume-1.json` comes first); `--livro "PAS1 Volume 1"` picks another, and
+`tex-editor pas1/tex-editor/2-volume-2.json` opens that book directly. The
+side bar lists only `arquivos`, in that order, grouped by part and named by
+each chapter's title; the selector at its top switches books. Without
+`arquivos`, it lists what the body of `principal` includes.
 
-### Projects
-
-The same `tex-editor.json` can list projects: books made from a main file.
-
-```json
-"projetos": [
-  { "nome": "Volume 1", "conteudo": "main-vol1.tex", "design": "V6",
-    "vars": { "VOLUME": "1" } }
-]
-```
-
-Opening the folder opens the first project (or `--projeto "Volume 1"`). The
-side bar then lists only what the body of that main file includes, in book
-order, grouped by part and named by each chapter's title; the preamble,
-wrappers and generated files stay out of it. The selector at the top of the
-side bar switches projects, or shows **All files**. The project sets the
-design, and its `vars` fill `%VOLUME%` and the like in the design templates.
+Every file of a book compiles with `principal`, the book's real main file,
+so the page view is the book itself: same page numbers, left and right
+pages, chapter numbers and figure numbers as the final PDF. You always edit
+the chapter file; what you change (text, image widths, layout) is written to
+it.
 
 ## What you can do
 
@@ -143,7 +128,7 @@ and the bar under the main toolbar shows the block and the page it is on:
 | Font A− / A+ / size | wraps the block in `\begin{small}` … `\end{small}` (or `footnotesize`, `large`…); "normal" removes it |
 | Align | `\begin{raggedright}`, `centering`, `raggedleft`; "justified" removes it |
 | Width (block) | puts the block in a `minipage` of the chosen width; 100% undoes it |
-| Width (image) | optional argument of the image macro |
+| Width (image) | optional argument of the image macro (`\imagem[0.6]{…}`), or `width=` of a plain `\includegraphics`, written in the chapter |
 | Image left / center / right | puts the image in a `minipage` of its width, aligned |
 | Pin here / Let it float | swaps `\imagem` (floating) for `\imagemH` (fixed) and back, when the preamble defines both |
 | Space before / after | `\vspace{0.5\baselineskip}` before or after; negative tightens |

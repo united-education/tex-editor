@@ -23,6 +23,8 @@ const APP_JS: &str = concat!(
     include_str!("../web/pages.js"),
     "\n",
     include_str!("../web/layout.js"),
+    "\n",
+    include_str!("../web/pdfview.js"),
 );
 const APP_CSS: &str = include_str!("../web/app.css");
 
@@ -158,25 +160,28 @@ struct App {
     token: String,
     initial: Option<String>,
     builds: Builds,
-    /// main file picked by hand for a file (wins over the design)
+    /// main file picked by hand for a file (outside a book)
     main_choice: HashMap<String, String>,
     /// main file found automatically for a file (cache)
     auto_main: HashMap<String, String>,
-    /// design chosen with --design or in the toolbar (name, any case)
-    design: Option<String>,
-    /// project open (name from tex-editor.json), with --projeto or in the side bar
-    project: Option<String>,
+    /// book open (name from its tex-editor/*.json), with --livro or in the side bar
+    book: Option<String>,
 }
 
-/// A project of tex-editor.json: a main file whose content files are the
-/// ones listed, compiled with a design. `vars` fill `%KEY%` in the templates.
-/// `{"projetos": [{"nome": "PAS1 Volume 1", "conteudo": "main-vol1.tex",
-///   "design": "V6", "vars": {"VOLUME": "1"}}]}`
-struct Project {
+/// Folder, inside the opened folder, with one `.json` per book.
+const BOOKS_DIR: &str = "tex-editor";
+
+/// A book: `tex-editor/<book>.json` in the project folder.
+/// `{"nome": "PAS1 Volume 1", "principal": "main-vol1.tex",
+///   "arquivos": ["capitulos/cap00.tex", "capitulos/p1-mat.tex"]}`
+/// Paths are relative to the project folder (the parent of `tex-editor/`).
+/// The side bar lists only `arquivos`, in that order; each of them compiles
+/// with `principal`, the book's real main file, so the page view is the book.
+/// Without `arquivos`, the files the body of `principal` includes.
+struct Book {
     name: String,
     main: String,
-    design: Option<String>,
-    vars: Vec<(String, String)>,
+    files: Option<Vec<String>>,
 }
 
 /// TeX in a heading turned into plain text for the side bar.
@@ -229,20 +234,6 @@ fn arg_after(src: &str, at: usize) -> Option<(String, usize)> {
     }
     None
 }
-
-/// Designs of a project, read from `tex-editor.json`:
-/// `{"default": "V6", "designs": [{"name": "V6", "template": "designs/v6.tex"}]}`.
-/// A template is a whole .tex document whose `%FILE%` is replaced by the open
-/// file (path from the folder of tex-editor.json, without .tex) and `%NAME%`
-/// by its name; it compiles from the folder of tex-editor.json.
-struct Designs {
-    dir: PathBuf,
-    default: Option<String>,
-    list: Vec<(String, PathBuf)>,
-}
-
-/// Prefix of a main that is a design applied to a file: `design:<name>:<file>`.
-const DESIGN: &str = "design:";
 
 fn safe_rel(rel: &str) -> Result<String, (u16, String)> {
     let p = Path::new(rel);
@@ -493,9 +484,6 @@ impl App {
 
     /// Texto achatado do arquivo principal `main` com as versões do editor.
     fn flat_job(&self, main: &str) -> Result<(String, LineMap, Flat), String> {
-        if let Some(m) = main.strip_prefix(DESIGN) {
-            return self.flat_design(m);
-        }
         let abs = self.root.join(main);
         let src = self.current_src(&abs).ok_or_else(|| format!("não consegui ler {}", main))?;
         let dir = abs.parent().unwrap_or(&self.root).to_path_buf();
@@ -504,27 +492,6 @@ impl App {
         let mut out = String::new();
         let mut seen = vec![abs.clone()];
         self.flatten(&src, main, &dir, &dir, &mut seen, &mut rep, &mut out, &mut map);
-        Ok((out, map, rep))
-    }
-
-    /// Text of design `name` applied to `file` (`m` = "<name>:<file>").
-    fn flat_design(&self, m: &str) -> Result<(String, LineMap, Flat), String> {
-        let (name, file) = m.split_once(':').ok_or("design inválido")?;
-        let ds = self.designs_for(file).ok_or("sem tex-editor.json")?;
-        let (_, tpl) = ds.list.iter().find(|(n, _)| n == name).ok_or_else(|| format!("design {} não existe em tex-editor.json", name))?;
-        let tsrc = self.current_src(tpl).ok_or_else(|| format!("não consegui ler o modelo {}", tpl.display()))?;
-        let abs = self.root.join(file);
-        let from_dir = abs.strip_prefix(&ds.dir).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| file.to_string());
-        let stem = Path::new(file).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let mut src = tsrc.replace("%FILE%", from_dir.trim_end_matches(".tex")).replace("%NAME%", &stem);
-        for (k, v) in self.cur_project().map(|p| p.vars).unwrap_or_default() {
-            src = src.replace(&format!("%{}%", k), &v);
-        }
-        let mut rep = Flat::default();
-        let mut map = LineMap::default();
-        let mut out = String::new();
-        let mut seen = vec![tpl.clone()];
-        self.flatten(&src, &self.rel_of(tpl), &ds.dir, &ds.dir, &mut seen, &mut rep, &mut out, &mut map);
         Ok((out, map, rep))
     }
 
@@ -599,16 +566,40 @@ impl App {
         }
         files.dedup();
         let mut out = serde_json::Map::new();
+        // simple length macros (\PASImageHeight -> 68mm), for image height limits
+        let mut lens: HashMap<String, String> = HashMap::new();
+        for f in &files {
+            let Some(src) = self.current_src(&self.root.join(f)) else { continue };
+            for kw in ["\\newcommand{\\", "\\renewcommand{\\", "\\providecommand{\\"] {
+                let mut from = 0;
+                while let Some(k) = src[from..].find(kw) {
+                    let a = from + k + kw.len();
+                    from = a;
+                    let Some(ne) = src[a..].find('}') else { continue };
+                    let name = &src[a..a + ne];
+                    let rest = &src[a + ne + 1..];
+                    if let Some(v) = rest.strip_prefix('{').and_then(|r| r.split_once('}')).map(|x| x.0.trim()) {
+                        if !v.contains('#') && !v.contains('{') && v.len() < 40 && (kw != "\\providecommand{\\" || !lens.contains_key(name)) {
+                            lens.insert(format!("\\{}", name), v.to_string());
+                        }
+                    }
+                }
+            }
+        }
         for f in files {
             let Some(src) = self.current_src(&self.root.join(&f)) else { continue };
             let p = latex::P::new(&src);
             let mut from = 0;
-            while let Some(k) = src[from..].find("\\newcommand{\\") {
-                let a = from + k;
-                from = a + 13;
-                let Some(ne) = src[a + 13..].find('}') else { continue };
-                let name = src[a + 13..a + 13 + ne].to_string();
-                let mut j = a + 13 + ne + 1;
+            // definitions in file order: a later \renewcommand wins over the \newcommand
+            loop {
+                let nk = src[from..].find("\\newcommand{\\").map(|k| (from + k, 13));
+                let rk = src[from..].find("\\renewcommand{\\").map(|k| (from + k, 15));
+                let Some((a, hl)) = [nk, rk].into_iter().flatten().min() else { break };
+                from = a + hl;
+                let renew = hl == 15;
+                let Some(ne) = src[a + hl..].find('}') else { continue };
+                let name = src[a + hl..a + hl + ne].to_string();
+                let mut j = a + hl + ne + 1;
                 let mut nargs = 0u32;
                 let mut default: Option<String> = None;
                 if src[j..].starts_with('[') {
@@ -628,7 +619,30 @@ impl App {
                 }
                 let Some(be) = p.match_brace(j, src.len()) else { continue };
                 let body = &src[j..be];
-                let Some(ig) = body.find("\\includegraphics") else { continue };
+                let key = format!("\\{}", name);
+                let Some(ig) = body.find("\\includegraphics") else {
+                    if renew {
+                        // \renewcommand{\imagemH}[4][]{\imagem[#1]{#2}{#3}{#4}}: the same image as the other macro
+                        let inner = body[1..body.len() - 1].trim().trim_end_matches('%').trim();
+                        let callee: String = inner.strip_prefix('\\').map(|r| r.chars().take_while(|c| c.is_ascii_alphabetic()).collect()).unwrap_or_default();
+                        let plain = (1..=nargs).map(|k| format!("{{#{}}}", k)).collect::<String>();
+                        let with_opt = format!("[#1]{}", (2..=nargs).map(|k| format!("{{#{}}}", k)).collect::<String>());
+                        let tail = inner.get(1 + callee.len()..).unwrap_or("");
+                        match out.get(&format!("\\{}", callee)).cloned() {
+                            Some(mut v) if !callee.is_empty() && (tail == plain || tail == with_opt) => {
+                                v["file"] = json!(f);
+                                v["float"] = json!(false);
+                                out.insert(key, v);
+                            }
+                            // redefined into something else: no longer drawn as an image macro
+                            _ => {
+                                out.remove(&key);
+                            }
+                        }
+                    }
+                    from = be;
+                    continue;
+                };
                 // argumento usado no nome do arquivo
                 let after = &body[ig..];
                 let fa = after.find(']').map(|x| x + 1).unwrap_or(16);
@@ -639,6 +653,13 @@ impl App {
                     t.find('}').map(|e| t[..e].trim().to_string())
                 }).filter(|t| t.contains('#') && !t.contains('\\'));
                 let opt = default.is_some();
+                // height limit with keepaspectratio: height=\PASImageHeight -> "68mm"
+                let ig_opts = after.strip_prefix("\\includegraphics").and_then(|r| r.strip_prefix('[')).and_then(|r| r.split_once(']')).map(|x| x.0).unwrap_or("");
+                let hmax = ig_opts
+                    .split(',')
+                    .find_map(|kv| kv.trim().strip_prefix("height").map(|r| r.trim_start().trim_start_matches('=').trim().to_string()))
+                    .filter(|_| ig_opts.contains("keepaspectratio"))
+                    .map(|h| lens.get(&h).cloned().unwrap_or(h));
                 let id = file_arg.map(|k| if opt { k as i64 - 2 } else { k as i64 - 1 });
                 let width = default.as_deref().and_then(|d| d.trim().parse::<f64>().ok()).or_else(|| {
                     let k = body.find("\\linewidth")?;
@@ -714,7 +735,7 @@ impl App {
                     let group = &body[g + 1..pos];
                     let before = body[..g].trim_end();
                     let mut s = serde_json::Map::new();
-                    if before.ends_with("\\caption") {
+                    if before.ends_with("\\caption") || before.ends_with("\\captionof{figure}") {
                         s.insert("caption".into(), json!(true));
                     }
                     for z in ["footnotesize", "small", "scriptsize", "large"] {
@@ -733,7 +754,7 @@ impl App {
                 }
                 // \label{fig:#1}: o número da figura vem do .aux
                 let label = body.find("\\label{").and_then(|a| body[a + 7..].find('}').map(|e| body[a + 7..a + 7 + e].to_string()));
-                out.insert(format!("\\{}", name), json!({"file": f, "path": path, "nargs": nargs, "opt": opt, "id": id, "default": width.unwrap_or(1.0), "hidden": hidden, "argsty": sty, "label": label, "labelopt": opt, "centered": body.contains("\\begin{center}") || body.contains("\\centering"), "float": body.contains("\\begin{figure") || body.contains("\\begin{table")}));
+                out.insert(key, json!({"file": f, "path": path, "nargs": nargs, "opt": opt, "id": id, "default": width.unwrap_or(1.0), "hmax": hmax, "hidden": hidden, "argsty": sty, "label": label, "labelopt": opt, "centered": body.contains("\\begin{center}") || body.contains("\\centering"), "float": body.contains("\\begin{figure") || body.contains("\\begin{table")}));
                 from = be;
             }
         }
@@ -763,11 +784,14 @@ impl App {
     }
 
     fn main_of(&mut self, rel: &str) -> Option<String> {
+        // a file of the open book compiles with the book
+        if let Some(b) = self.cur_book() {
+            if self.book_has(&b, rel) {
+                return Some(b.main);
+            }
+        }
         if let Some(m) = self.main_choice.get(rel) {
             return Some(m.clone());
-        }
-        if let Some(name) = self.design_of(rel) {
-            return Some(format!("{}{}:{}", DESIGN, name, rel));
         }
         if let Some(m) = self.auto_main.get(rel) {
             return Some(m.clone());
@@ -777,34 +801,53 @@ impl App {
         Some(m)
     }
 
-    fn projects(&self) -> Vec<Project> {
-        let Ok(txt) = std::fs::read_to_string(self.root.join("tex-editor.json")) else { return vec![] };
-        let Ok(v) = serde_json::from_str::<Value>(&txt) else { return vec![] };
-        v["projetos"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| {
-                        Some(Project {
-                            name: x["nome"].as_str()?.to_string(),
-                            main: x["conteudo"].as_str()?.to_string(),
-                            design: x["design"].as_str().map(String::from),
-                            vars: x["vars"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default(),
-                        })
-                    })
-                    .collect()
+    /// Books of the folder: every `tex-editor/*.json`, by file name.
+    fn books(&self) -> Vec<Book> {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(self.root.join(BOOKS_DIR))
+            .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map_or(false, |x| x == "json")).collect())
+            .unwrap_or_default();
+        paths.sort();
+        paths
+            .iter()
+            .filter_map(|p| {
+                let txt = std::fs::read_to_string(p).ok()?;
+                let v: Value = match serde_json::from_str(&txt) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        eprintln!("{} inválido: {}", p.display(), e);
+                        return None;
+                    }
+                };
+                let stem = p.file_stem()?.to_string_lossy().to_string();
+                let Some(main) = v["principal"].as_str() else {
+                    eprintln!("{}: faltou \"principal\" (o arquivo principal do livro)", p.display());
+                    return None;
+                };
+                Some(Book {
+                    name: v["nome"].as_str().map(String::from).unwrap_or(stem),
+                    main: main.to_string(),
+                    files: v["arquivos"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()),
+                })
             })
-            .unwrap_or_default()
+            .collect()
     }
 
-    fn cur_project(&self) -> Option<Project> {
-        let want = self.project.as_deref()?;
-        self.projects().into_iter().find(|p| p.name.eq_ignore_ascii_case(want))
+    fn cur_book(&self) -> Option<Book> {
+        let want = self.book.as_deref()?;
+        self.books().into_iter().find(|p| p.name.eq_ignore_ascii_case(want))
     }
 
-    /// Content files of a project, in book order: what the body of its main
-    /// file includes (the preamble is left out), with a title and a group.
-    fn project_entries(&self, p: &Project) -> Vec<Value> {
+    /// `rel` is a file of the book, or one they include (so it compiles with it).
+    fn book_has(&self, b: &Book, rel: &str) -> bool {
+        if b.files.as_ref().map_or(false, |f| f.iter().any(|x| x == rel)) || rel == b.main {
+            return true;
+        }
+        self.flat_job(&b.main).map_or(false, |(_, _, rep)| rep.inlined.iter().any(|x| x == rel))
+    }
+
+    /// What the body of the book's main file includes, in book order (the
+    /// preamble is left out), with a title and a group (the part).
+    fn body_entries(&self, p: &Book) -> Vec<Value> {
         let mut out = vec![];
         let mut seen = vec![];
         let abs = self.root.join(&p.main);
@@ -874,66 +917,44 @@ impl App {
         }
     }
 
-    /// Files for the side bar: the project's content files, or every .tex.
+    /// Files of a book for the side bar: `arquivos` in their order (title
+    /// and part from the main file), or what the main's body includes.
+    fn book_entries(&self, b: &Book) -> Vec<Value> {
+        let body = self.body_entries(b);
+        let Some(files) = &b.files else { return body };
+        files
+            .iter()
+            .map(|f| {
+                if let Some(e) = body.iter().find(|e| e["path"] == f.as_str()) {
+                    return e.clone();
+                }
+                // listed but not \input by the main (e.g. read by a macro)
+                let inner = self.current_src(&self.root.join(f)).map(|x| strip_comments(&x)).unwrap_or_default();
+                let title = inner
+                    .find("\\chapter")
+                    .and_then(|c| arg_after(&inner, c + 8))
+                    .map(|x| plain_title(&x.0))
+                    .filter(|x| !x.is_empty())
+                    .unwrap_or_else(|| Path::new(f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+                json!({"path": f, "title": title, "group": ""})
+            })
+            .collect()
+    }
+
+    /// Files for the side bar: the book's files, or every .tex.
     fn listing(&self) -> Value {
-        if let Some(p) = self.cur_project() {
-            let entries = self.project_entries(&p);
+        if let Some(b) = self.cur_book() {
+            let entries = self.book_entries(&b);
             let files: Vec<&Value> = entries.iter().map(|e| &e["path"]).collect();
-            return json!({"files": files, "entries": entries, "project": p.name});
+            return json!({"files": files, "entries": entries, "book": b.name, "main": b.main});
         }
         let mut files = vec![];
         walk(&self.root, &self.root, &mut files);
-        json!({"files": files, "entries": null, "project": null})
-    }
-
-    /// tex-editor.json in the folder of `rel` or above (up to the root).
-    fn designs_for(&self, rel: &str) -> Option<Designs> {
-        let mut dir = self.root.join(rel).parent().map(|p| p.to_path_buf());
-        while let Some(d) = dir {
-            if !d.starts_with(&self.root) {
-                break;
-            }
-            let cfg = d.join("tex-editor.json");
-            if let Ok(txt) = std::fs::read_to_string(&cfg) {
-                let v: Value = match serde_json::from_str(&txt) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        eprintln!("tex-editor.json inválido ({}): {}", cfg.display(), e);
-                        return None;
-                    }
-                };
-                let list = v["designs"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|x| Some((x["name"].as_str()?.to_string(), d.join(x["template"].as_str()?)))).collect())
-                    .unwrap_or_default();
-                return Some(Designs { dir: d, default: v["default"].as_str().map(String::from), list });
-            }
-            if d == self.root {
-                break;
-            }
-            dir = d.parent().map(|p| p.to_path_buf());
-        }
-        None
-    }
-
-    /// Design that compiles `rel`: the chosen one, else the project default.
-    /// None for main files (they already have their own preamble).
-    fn design_of(&self, rel: &str) -> Option<String> {
-        let ds = self.designs_for(rel)?;
-        if self.current_src(&self.root.join(rel)).map_or(true, |s| s.contains("\\documentclass")) {
-            return None;
-        }
-        let pick = |want: &str| ds.list.iter().find(|(n, _)| n.eq_ignore_ascii_case(want)).map(|(n, _)| n.clone());
-        self.design.as_deref().and_then(pick).or_else(|| ds.default.as_deref().and_then(pick)).or_else(|| ds.list.first().map(|(n, _)| n.clone()))
+        json!({"files": files, "entries": null, "book": null})
     }
 
     /// Folder a main compiles from.
     fn main_dir(&self, main: &str) -> PathBuf {
-        if let Some(file) = main.strip_prefix(DESIGN).and_then(|m| m.split_once(':')).map(|x| x.1) {
-            if let Some(ds) = self.designs_for(file) {
-                return ds.dir;
-            }
-        }
         self.root.join(main).parent().unwrap_or(&self.root).to_path_buf()
     }
 
@@ -953,7 +974,7 @@ impl App {
                 let mut r = self.listing();
                 r["root"] = json!(root.to_string_lossy());
                 r["initial"] = json!(self.initial);
-                r["projects"] = json!(self.projects().into_iter().map(|p| p.name).collect::<Vec<_>>());
+                r["books"] = json!(self.books().into_iter().map(|p| p.name).collect::<Vec<_>>());
                 Ok(r)
             }
             "files" => {
@@ -962,14 +983,12 @@ impl App {
                 r["dirty"] = json!(dirty);
                 Ok(r)
             }
-            "setproject" => {
-                // "" = no project: every .tex of the folder
-                let want = s_field(&body, "project")?.to_string();
-                self.project = (!want.is_empty()).then_some(want);
-                if let Some(p) = self.cur_project() {
-                    self.design = p.design.clone();
+            "setbook" => {
+                let want = s_field(&body, "book")?.to_string();
+                if !self.books().iter().any(|b| b.name.eq_ignore_ascii_case(&want)) {
+                    return Err(bad(format!("livro {} não existe em {}/", want, BOOKS_DIR)));
                 }
-                self.main_choice.clear();
+                self.book = Some(want);
                 Ok(self.listing())
             }
             "open" => {
@@ -1180,17 +1199,9 @@ impl App {
                 let rel = safe_rel(s_field(&body, "path")?)?;
                 let mains = self.mains_for(&rel);
                 let main = self.main_of(&rel);
-                let designs: Vec<String> = match (self.designs_for(&rel), self.design_of(&rel)) {
-                    (Some(ds), Some(_)) => ds.list.into_iter().map(|(n, _)| n).collect(),
-                    _ => vec![],
-                };
-                Ok(json!({"mains": mains, "main": main, "designs": designs, "design": self.design_of(&rel)}))
-            }
-            "setdesign" => {
-                // the design applies to every file: forget the mains picked by hand
-                self.design = Some(s_field(&body, "design")?.to_string());
-                self.main_choice.clear();
-                Ok(json!({"design": self.design}))
+                // a book's file always compiles with the book: nothing to choose
+                let fixed = self.cur_book().map_or(false, |b| self.book_has(&b, &rel));
+                Ok(json!({"mains": if fixed { vec![] } else { mains }, "main": main, "fixed": fixed}))
             }
             "setmain" => {
                 let rel = safe_rel(s_field(&body, "path")?)?;
@@ -1206,7 +1217,7 @@ impl App {
                 };
                 let (text, mut map, _) = self.flat_job(&main).map_err(bad)?;
                 // pede ao LaTeX as medidas da página (o editor desenha as páginas com elas)
-                let text = format!("{}{}{}", build::draft_images(), build::GEOM_PROBE, text);
+                let text = format!("{}{}{}{}", build::draft_images(), build::IMG_PROBE, build::GEOM_PROBE, text);
                 map.lines.insert(0, (build::NO_FILE, 0));
                 let mut snaps = HashMap::new();
                 for f in &map.files {
@@ -1290,7 +1301,7 @@ impl App {
                     }
                 }
                 let lists: serde_json::Map<String, Value> = r.lists.iter().map(|(k, v)| (k.clone(), json!(v.iter().map(|x| [x.p as f32, x.x0, x.y0, x.x1, x.y1]).collect::<Vec<_>>()))).collect();
-                Ok(json!({"lists": lists, "seq": r.seq, "main": main, "pages": r.pages, "page_w": r.page_w, "page_h": r.page_h, "stale": stale, "blocks": blocks, "geom": r.geom, "labels": r.labels, "label_pages": r.label_pages, "cites": r.cites, "toc": r.toc, "fonts": r.fonts, "fill": fill.iter().skip(1).map(|f| if f[0] == f32::MAX { json!(null) } else { json!(f) }).collect::<Vec<_>>(), "ms": r.ms as u64}))
+                Ok(json!({"lists": lists, "seq": r.seq, "main": main, "pages": r.pages, "page_w": r.page_w, "page_h": r.page_h, "stale": stale, "blocks": blocks, "geom": r.geom, "labels": r.labels, "label_pages": r.label_pages, "cites": r.cites, "toc": r.toc, "fonts": r.fonts, "images": r.images, "fill": fill.iter().skip(1).map(|f| if f[0] == f32::MAX { json!(null) } else { json!(f) }).collect::<Vec<_>>(), "ms": r.ms as u64}))
             }
             "replace" => {
                 let s = u_field(&body, "s")?;
@@ -1336,6 +1347,52 @@ impl App {
                 d.commit(&root, new, at.min(d.src.len()), None);
                 let mut st = d.state();
                 st["focus"] = d.focus(caret);
+                Ok(st)
+            }
+            "imgwidthfile" => {
+                // the page is the PDF: an image is known by its file and its order
+                let rel = safe_rel(s_field(&body, "path")?)?;
+                let file = s_field(&body, "file")?.to_string();
+                let nth = body.get("nth").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                let w = body.get("w").and_then(|x| x.as_f64()).ok_or_else(|| bad("faltou w"))?;
+                let ms = self.img_macros(&rel);
+                let macros: Vec<ops::ImgMacro> = ms
+                    .as_object()
+                    .map(|o| {
+                        o.iter()
+                            .filter_map(|(k, v)| {
+                                Some(ops::ImgMacro {
+                                    name: k.trim_start_matches('\\').to_string(),
+                                    path: v["path"].as_str().map(String::from),
+                                    id: v["id"].as_i64().filter(|x| *x >= 0)? as usize,
+                                    nargs: v["nargs"].as_u64()? as usize,
+                                    opt: v["opt"].as_bool().unwrap_or(false),
+                                })
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let d = self.doc(&body)?;
+                let new = ops::set_image_width(&d.src, &file, nth, w, &macros).map_err(bad)?;
+                let at = d.src.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+                d.commit(&root, new, at, None);
+                let mut st = d.state();
+                st["focus"] = d.focus(at);
+                Ok(st)
+            }
+            "imgwidth" => {
+                // width of a plain \includegraphics, written in the open file
+                let id = u_field(&body, "id")?;
+                let file = s_field(&body, "file")?.to_string();
+                let nth = body.get("nth").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+                let w = body.get("w").and_then(|x| x.as_f64()).ok_or_else(|| bad("faltou w"))?;
+                let d = self.doc(&body)?;
+                let b = d.blocks.get(id).ok_or_else(|| bad("bloco inválido"))?.clone();
+                let nb = ops::set_graphic_width(&b.src, &file, nth, w).map_err(bad)?;
+                let new_src = format!("{}{}{}", &d.src[..b.start], nb, &d.src[b.end..]);
+                d.commit(&root, new_src, b.start, None);
+                let mut st = d.state();
+                st["focus"] = d.focus(b.start);
                 Ok(st)
             }
             "imgopt" => {
@@ -1492,6 +1549,15 @@ fn font_file(name: &str) -> Option<std::fs::File> {
     if !(name.ends_with(".otf") || name.ends_with(".ttf")) || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || c == b'.') || name.contains("..") {
         return None;
     }
+    // a font file of the project (fontspec Path=), seen in a build
+    let stem = name.rsplit_once('.').map_or(name, |x| x.0);
+    if let Some(p) = build::PROJECT_FONTS.lock().unwrap().get(stem) {
+        if name.ends_with(".otf") == p.extension().map_or(false, |x| x == "otf") {
+            if let Ok(f) = std::fs::File::open(p) {
+                return Some(f);
+            }
+        }
+    }
     let home = std::env::var("HOME").unwrap_or_default();
     let base = std::env::var("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|_| Path::new(&home).join(".cache"));
     for t in ["tectonic", "Tectonic"] {
@@ -1646,20 +1712,15 @@ fn main() {
         return;
     }
     let no_open = args.iter().any(|a| a == "--no-open");
-    // --design v6 or --design=v6
-    let mut design = None;
-    let mut project: Option<String> = None;
+    // --livro "PAS1 Volume 1" or --livro=...
+    let mut book: Option<String> = None;
     let mut rest = vec![];
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if a == "--design" {
-            design = it.next().cloned();
-        } else if let Some(d) = a.strip_prefix("--design=") {
-            design = Some(d.to_string());
-        } else if a == "--projeto" || a == "--project" {
-            project = it.next().cloned();
-        } else if let Some(d) = a.strip_prefix("--projeto=").or_else(|| a.strip_prefix("--project=")) {
-            project = Some(d.to_string());
+        if a == "--livro" || a == "--book" {
+            book = it.next().cloned();
+        } else if let Some(d) = a.strip_prefix("--livro=").or_else(|| a.strip_prefix("--book=")) {
+            book = Some(d.to_string());
         } else {
             rest.push(a.clone());
         }
@@ -1673,7 +1734,13 @@ fn main() {
         eprintln!("Caminho não encontrado: {}", arg);
         std::process::exit(1);
     }
-    let path = if path.is_absolute() { path } else { std::env::current_dir().unwrap().join(path) };
+    let mut path = if path.is_absolute() { path } else { std::env::current_dir().unwrap().join(path) };
+    // a book's .json (pasta/tex-editor/livro.json): open its folder with that book
+    let mut book_file: Option<PathBuf> = None;
+    if path.is_file() && path.extension().map_or(false, |x| x == "json") && path.parent().and_then(|d| d.file_name()).map_or(false, |n| n == BOOKS_DIR) {
+        book_file = Some(path.clone());
+        path = path.parent().unwrap().parent().unwrap().to_path_buf();
+    }
     let (root, initial) = if path.is_file() {
         let root = path.parent().unwrap().to_path_buf();
         let rel = path.file_name().unwrap().to_string_lossy().to_string();
@@ -1694,17 +1761,19 @@ fn main() {
     if !no_open {
         open_window(&url);
     }
-    let mut app = App { root, docs: HashMap::new(), token, initial, builds: Builds::default(), main_choice: HashMap::new(), auto_main: HashMap::new(), design: None, project: None };
-    // project: the one asked for, else the first of tex-editor.json
-    app.project = project.or_else(|| app.projects().first().map(|p| p.name.clone()));
-    if let Some(p) = app.cur_project() {
-        app.design = p.design.clone();
-    } else if app.project.is_some() {
-        eprintln!("Projeto não encontrado em tex-editor.json: {}", app.project.as_deref().unwrap_or(""));
-        app.project = None;
+    let mut app = App { root, docs: HashMap::new(), token, initial, builds: Builds::default(), main_choice: HashMap::new(), auto_main: HashMap::new(), book: None };
+    // book: the .json opened, the one asked for, else the first of tex-editor/
+    if let Some(f) = &book_file {
+        let stem = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        book = std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v["nome"].as_str().map(String::from)).or(Some(stem));
     }
-    if design.is_some() {
-        app.design = design;
+    app.book = book.or_else(|| app.books().first().map(|p| p.name.clone()));
+    if app.cur_book().is_none() && app.book.is_some() {
+        eprintln!("Livro não encontrado em {}/: {}", BOOKS_DIR, app.book.as_deref().unwrap_or(""));
+        app.book = None;
+    }
+    if let Some(b) = app.cur_book() {
+        println!("  livro: {} ({})", b.name, b.main);
     }
     for req in server.incoming_requests() {
         handle(&mut app, req);

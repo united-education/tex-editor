@@ -640,8 +640,222 @@ pub fn swap_cols(src: &str, pos: usize) -> Res {
     Ok((format!("{}{}{}", &src[..r.start], rep, &src[r.end..]), r.start))
 }
 
+/// Sets the width of the `nth` (0-based) `\includegraphics` of `file` in
+/// `src` to `w`\linewidth. Size keys (width, height, totalheight, scale) are
+/// replaced by the new width, so the image comes out exactly that wide; the
+/// other keys (keepaspectratio, angle, trim...) stay as they were.
+pub fn set_graphic_width(src: &str, file: &str, nth: usize, w: f64) -> Result<String, String> {
+    let p = crate::latex::P::new(src);
+    let mut seen = 0;
+    let mut from = 0;
+    while let Some(k) = src[from..].find("\\includegraphics") {
+        let a = from + k;
+        let mut j = a + "\\includegraphics".len();
+        from = j;
+        if src[j..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue; // \includegraphicsx or similar
+        }
+        if src[j..].starts_with('*') {
+            j += 1;
+        }
+        let (opts, oa, ob) = if src[j..].starts_with('[') {
+            let e = j + src[j..].find(']').ok_or("unterminated options")?;
+            (&src[j + 1..e], j, e + 1)
+        } else {
+            ("", j, j)
+        };
+        let fa = src[ob..].len() - src[ob..].trim_start().len() + ob;
+        if !src[fa..].starts_with('{') {
+            continue;
+        }
+        let fe = p.match_brace(fa, src.len()).ok_or("unterminated file name")?;
+        let name = src[fa + 1..fe - 1].trim();
+        let same = |x: &str| x.trim_end_matches(".png").trim_end_matches(".jpg").trim_end_matches(".pdf").to_string();
+        if same(name) != same(file) {
+            continue;
+        }
+        if seen < nth {
+            seen += 1;
+            continue;
+        }
+        let num = format!("{:.2}", w.clamp(0.05, 1.0));
+        let num = num.trim_end_matches('0').trim_end_matches('.');
+        let num = num.strip_prefix('0').unwrap_or(num);
+        let mut keys = vec![format!("width={}\\linewidth", num)];
+        for kv in opts.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+            let key = kv.split('=').next().unwrap_or("").trim();
+            if !["width", "height", "totalheight", "scale"].contains(&key) {
+                keys.push(kv.to_string());
+            }
+        }
+        return Ok(format!("{}[{}]{}", &src[..oa], keys.join(","), &src[ob..]));
+    }
+    Err(format!("image {} not found in the block", file))
+}
+
+/// An image macro of the preamble, as img_macros describes it.
+pub struct ImgMacro {
+    pub name: String,
+    /// file built by the macro, "imagens/#2.png"; None = the argument itself
+    pub path: Option<String>,
+    /// which mandatory argument is the file
+    pub id: usize,
+    pub nargs: usize,
+    /// accepts the width as an optional first argument
+    pub opt: bool,
+}
+
+fn same_file(a: &str, b: &str) -> bool {
+    let n = |x: &str| {
+        let x = x.trim().trim_start_matches("./");
+        let x = x.rsplit_once('.').filter(|(_, e)| ["png", "jpg", "jpeg", "pdf", "eps", "webp"].contains(&e.to_ascii_lowercase().as_str())).map_or(x, |(s, _)| s);
+        x.to_string()
+    };
+    n(a) == n(b)
+}
+
+/// Sets the width of the `nth` (0-based, in source order) picture of `file`
+/// in the whole source: a plain \includegraphics gets `width=`, an image
+/// macro gets its optional argument (`\imagem[0.6]{...}`).
+pub fn set_image_width(src: &str, file: &str, nth: usize, w: f64, macros: &[ImgMacro]) -> Result<String, String> {
+    let p = crate::latex::P::new(src);
+    let num = {
+        let t = format!("{:.2}", w.clamp(0.05, 1.0));
+        let t = t.trim_end_matches('0').trim_end_matches('.').to_string();
+        t.strip_prefix('0').map(String::from).unwrap_or(t)
+    };
+    // (start of the command, kind): kind None = \includegraphics, Some(i) = macros[i]
+    let mut hits: Vec<(usize, usize, Option<usize>)> = vec![];
+    let b = src.as_bytes();
+    let mut i = 0;
+    while let Some(k) = src[i..].find('\\') {
+        let a = i + k;
+        let name: String = src[a + 1..].chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        i = a + 1 + name.len().max(1);
+        if name.is_empty() {
+            continue;
+        }
+        // a comment line doesn't print
+        let ls = src[..a].rfind('\n').map_or(0, |x| x + 1);
+        if (ls..a).any(|j| b[j] == b'%' && (j == 0 || b[j - 1] != b'\\')) {
+            continue;
+        }
+        let mi = macros.iter().position(|m| m.name == name);
+        if name != "includegraphics" && mi.is_none() {
+            continue;
+        }
+        let mut j = a + 1 + name.len();
+        if src[j..].starts_with('*') {
+            j += 1;
+        }
+        let ws = |mut j: usize| {
+            while j < src.len() && matches!(b[j], b' ' | b'\n' | b'\t') {
+                j += 1;
+            }
+            j
+        };
+        let mut opt_end = None;
+        let k = ws(j);
+        if src[k..].starts_with('[') {
+            let Some(e) = src[k..].find(']') else { continue };
+            opt_end = Some(k + e + 1);
+            j = k + e + 1;
+        }
+        let mut args = vec![];
+        let total = match mi {
+            Some(m) => macros[m].nargs - usize::from(macros[m].opt),
+            None => 1,
+        };
+        for _ in 0..total {
+            let k = ws(j);
+            if !src[k..].starts_with('{') {
+                break;
+            }
+            let Some(e) = p.match_brace(k, src.len()) else { break };
+            args.push(src[k + 1..e - 1].to_string());
+            j = e;
+        }
+        let built = match mi {
+            None => args.first().cloned(),
+            Some(m) => {
+                let mm = &macros[m];
+                args.get(mm.id).map(|arg| match &mm.path {
+                    Some(t) => {
+                        let mut out = String::new();
+                        let mut cs = t.chars().peekable();
+                        while let Some(c) = cs.next() {
+                            if c == '#' && cs.peek().map_or(false, |d| d.is_ascii_digit()) {
+                                cs.next();
+                                out.push_str(arg.trim());
+                            } else {
+                                out.push(c);
+                            }
+                        }
+                        out
+                    }
+                    None => arg.trim().to_string(),
+                })
+            }
+        };
+        if built.map_or(false, |f| same_file(&f, file)) {
+            hits.push((a, opt_end.unwrap_or(0), mi));
+        }
+        let _ = opt_end;
+    }
+    let Some(&(a, opt_end, mi)) = hits.get(nth).or_else(|| hits.last().filter(|_| hits.len() == 1)) else {
+        return Err(format!("não achei a imagem {} no arquivo", file));
+    };
+    match mi {
+        None => {
+            // the whole \includegraphics...{file}: set_graphic_width on it
+            let end = {
+                let s2 = &src[a..];
+                let o = s2.find('{').ok_or("unexpected")?;
+                a + p.match_brace(a + o, src.len()).ok_or("unexpected")? - a
+            };
+            let part = set_graphic_width(&src[a..end], file, 0, w)?;
+            Ok(format!("{}{}{}", &src[..a], part, &src[end..]))
+        }
+        Some(m) => {
+            let mm = &macros[m];
+            if !mm.opt {
+                return Err(format!("\\{} não aceita largura opcional", mm.name));
+            }
+            let after = a + 1 + mm.name.len();
+            if opt_end > 0 {
+                let o = after + src[after..].find('[').ok_or("unexpected")?;
+                Ok(format!("{}[{}]{}", &src[..o], num, &src[opt_end..]))
+            } else {
+                Ok(format!("{}[{}]{}", &src[..after], num, &src[after..]))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn image_width_by_file() {
+        let im = vec![ImgMacro { name: "imagem".into(), path: Some("imagens/#2.png".into()), id: 0, nargs: 4, opt: true }];
+        let s = "\\imagem{a}{d}{c}\n% \\imagem{b}{x}{y}\n\\imagem[0.5]{b}{d}{c}\n\\includegraphics[height=3cm]{imagens/b.png}\n";
+        assert_eq!(set_image_width(s, "imagens/a.png", 0, 0.6, &im).unwrap(), s.replacen("\\imagem{a}", "\\imagem[.6]{a}", 1));
+        assert_eq!(set_image_width(s, "imagens/b.png", 0, 0.7, &im).unwrap(), s.replacen("\\imagem[0.5]{b}", "\\imagem[.7]{b}", 1));
+        assert_eq!(set_image_width(s, "imagens/b", 1, 0.4, &im).unwrap(), s.replacen("[height=3cm]", "[width=.4\\linewidth]", 1));
+        assert!(set_image_width(s, "imagens/zz.png", 0, 0.4, &im).is_err());
+    }
+
+    #[test]
+    fn graphic_width() {
+        let s = "\\noindent\\makebox[\\linewidth][c]{\\includegraphics[width=.69\\linewidth,height=.32\\textheight,keepaspectratio]{imagens/a.png}}\\par\n";
+        assert_eq!(
+            set_graphic_width(s, "imagens/a.png", 0, 0.5).unwrap(),
+            "\\noindent\\makebox[\\linewidth][c]{\\includegraphics[width=.5\\linewidth,keepaspectratio]{imagens/a.png}}\\par\n"
+        );
+        assert_eq!(set_graphic_width("\\includegraphics{x}", "x", 0, 1.0).unwrap(), "\\includegraphics[width=1\\linewidth]{x}");
+        assert_eq!(set_graphic_width("\\includegraphics[scale=.5]{x} \\includegraphics{x}", "x", 1, 0.333).unwrap(), "\\includegraphics[scale=.5]{x} \\includegraphics[width=.33\\linewidth]{x}");
+        assert!(set_graphic_width("\\includegraphics{x}", "y", 0, 0.5).is_err());
+    }
+
     use super::*;
 
     #[test]

@@ -269,6 +269,11 @@ fn defs(text: &str) -> Value {
             if e - j > 6000 || (cmd == "providecommand" && out.contains_key(name)) {
                 continue;
             }
+            // `##1`: defined inside another macro's body, only while that one
+            // runs (\VFigurasNaColuna redefines \includegraphics in its columns)
+            if text[j..e].contains("##") {
+                continue;
+            }
             out.insert(name.to_string(), json!({"n": n, "opt": opt, "body": &text[j + 1..e - 1]}));
         }
     }
@@ -350,6 +355,9 @@ fn box_style(opts: &str, colors: &HashMap<String, (f64, f64, f64)>) -> Map<Strin
                     st.insert(k.replace(' ', "_"), json!(pt));
                 }
             }
+            "frame hidden" | "frame empty" => {
+                st.insert("frame_hidden".into(), json!(true));
+            }
             "before upper" | "after upper" => {
                 st.insert(k.replace(' ', "_"), json!(strip_braces(v)));
             }
@@ -379,6 +387,54 @@ fn box_style(opts: &str, colors: &HashMap<String, (f64, f64, f64)>) -> Map<Strin
         st.insert("bar".into(), json!(true));
     }
     st
+}
+
+/// Layout of an environment that isn't a box: columns (\begin{multicols}{2},
+/// \columnsep), side margins (\begin{adjustwidth}{3mm}{3mm}) and the space
+/// above and below the columns (\multicolsep).
+fn env_layout(begin: &str, lens: &HashMap<String, f64>) -> Option<Map<String, Value>> {
+    let len = |v: &str| -> Option<f64> {
+        let v = strip_braces(v).trim();
+        if let Some(x) = lens.get(v) {
+            return Some(*x);
+        }
+        // \dimexpr\A+\B\relax
+        if let Some(e) = v.strip_prefix("\\dimexpr") {
+            let e = e.trim_end_matches("\\relax");
+            return e.split('+').map(|t| lens.get(t.trim()).copied().or_else(|| length_pt(t.trim()))).sum();
+        }
+        length_pt(v)
+    };
+    let p = P::new(begin);
+    let args_after = |cmd: &str| -> Vec<String> {
+        let Some(a) = begin.find(cmd) else { return vec![] };
+        let mut j = a + cmd.len();
+        let mut out = vec![];
+        while begin[j..].starts_with('{') {
+            let Some(e) = p.match_brace(j, begin.len()) else { break };
+            out.push(begin[j + 1..e - 1].to_string());
+            j = e;
+        }
+        out
+    };
+    let mut m = Map::new();
+    if let Some(n) = args_after("\\begin{multicols}").first().and_then(|x| x.trim().parse::<u32>().ok()) {
+        m.insert("cols".into(), json!(n));
+        if let Some(v) = args_after("\\setlength{\\columnsep}").first().and_then(|x| len(x)) {
+            m.insert("colsep".into(), json!(v));
+        }
+        if let Some(v) = args_after("\\setlength{\\multicolsep}").first().and_then(|x| len(x)) {
+            m.insert("colskip".into(), json!(v));
+        }
+    }
+    let aw = args_after("\\begin{adjustwidth}");
+    if aw.len() >= 2 {
+        if let (Some(l), Some(r)) = (len(&aw[0]), len(&aw[1])) {
+            m.insert("ml".into(), json!(l));
+            m.insert("mr".into(), json!(r));
+        }
+    }
+    (!m.is_empty()).then_some(m)
 }
 
 /// Colors, boxes, headings and macros defined in `text`, which must hold only
@@ -435,6 +491,28 @@ pub fn collect(text: &str) -> Value {
         st.insert("optarg".into(), json!(opt));
         out.insert(name, Value::Object(st));
     }
+    // \renewtcolorbox: the later definition replaces the box
+    for args in find_cmds(text, "renewtcolorbox") {
+        let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
+        if br.len() < 2 {
+            continue;
+        }
+        let mut st = box_style(&format!("{}{}", common, br[1]), &colors);
+        let (n, opt) = env_arity(&args);
+        st.insert("nargs".into(), json!(n));
+        st.insert("optarg".into(), json!(opt));
+        out.insert(br[0].trim().to_string(), Value::Object(st));
+    }
+    // lengths set in the preamble (\setlength{\PASExemplosPadding}{3mm}), for layouts
+    let mut lens: HashMap<String, f64> = HashMap::new();
+    for args in find_cmds(text, "setlength") {
+        let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
+        if br.len() >= 2 && !br[1].contains('#') {
+            if let Some(v) = length_pt(br[1]) {
+                lens.insert(br[0].trim().to_string(), v);
+            }
+        }
+    }
     // \newenvironment{resolvido}[1][]{...\begin{resolvidobox}...}{...}
     let mut envs: Vec<(bool, Vec<(bool, &str)>)> = find_cmds(text, "newenvironment").into_iter().map(|a| (false, a)).collect();
     envs.extend(find_cmds(text, "NewDocumentEnvironment").into_iter().map(|a| (true, a)));
@@ -475,7 +553,56 @@ pub fn collect(text: &str) -> Value {
                     }
                 }
             }
+            if !out.contains_key(name) {
+                if let Some(mut l) = env_layout(br_begin, &lens) {
+                    l.insert("plain".into(), json!(true));
+                    out.insert(name.to_string(), Value::Object(l));
+                }
+            }
         }
+    }
+    // \renewenvironment / \RenewDocumentEnvironment: the last word. A box
+    // redefined as a plain environment (a colored label, two columns) is no
+    // longer drawn as a box.
+    let mut renvs: Vec<(bool, Vec<(bool, &str)>)> = find_cmds(text, "renewenvironment").into_iter().map(|a| (false, a)).collect();
+    renvs.extend(find_cmds(text, "RenewDocumentEnvironment").into_iter().map(|a| (true, a)));
+    for (xparse, args) in renvs {
+        let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
+        if br.len() < if xparse { 3 } else { 2 } {
+            continue;
+        }
+        let name = br[0].trim();
+        // \RenewDocumentEnvironment inside another definition (##1) is local to it
+        let br_begin = br[if xparse { 2 } else { 1 }];
+        if br_begin.contains("##") {
+            continue;
+        }
+        let (n, opt) = if xparse { arg_spec(br[1]).unwrap_or((0, None)) } else { env_arity(&args) };
+        let inner = br_begin.find("\\begin{").and_then(|a| br_begin[a + 7..].split('}').next());
+        let boxed = inner.and_then(|i| if i == "tcolorbox" { None } else { out.get(i).cloned() });
+        let st = match boxed {
+            Some(mut v) => {
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("nargs".into(), json!(n));
+                    o.insert("optarg".into(), json!(opt));
+                }
+                v
+            }
+            None => {
+                let mut l = env_layout(br_begin, &lens).unwrap_or_default();
+                l.insert("plain".into(), json!(true));
+                l.insert("nargs".into(), json!(n));
+                l.insert("optarg".into(), json!(opt));
+                // what it prints when it opens: \PASRotuloExemplo{ambarpas}{COMO A BANCA COBRA PAS}
+                if !br_begin.contains("multicols") && br_begin.len() < 600 {
+                    opening.insert(name.into(), json!({"nargs": n, "optarg": opt, "body": br_begin}));
+                } else {
+                    opening.remove(name);
+                }
+                Value::Object(l)
+            }
+        };
+        out.insert(name.to_string(), st);
     }
     // \titleformat{\section}{\normalfont\Large\bfseries\color{verdebio}}... -> "#section"
     let tp = P::new(text);
@@ -487,15 +614,23 @@ pub fn collect(text: &str) -> Value {
         let mut br: Vec<&str> = vec![];
         let mut j = a;
         let mut shape = "hang";
-        while br.len() < 4 && j < text.len() {
+        let mut after_code = "";
+        while br.len() < 5 && j < text.len() {
             let rest = &text[j..];
             let t = rest.len() - rest.trim_start().len();
+            // a blank line ends the command
+            if rest[..t].matches('\n').count() > 1 {
+                break;
+            }
             j += t;
             if text[j..].starts_with('[') {
-                match text[j..].find(']') {
-                    Some(e) => { shape = &text[j + 1..j + e]; j += e + 1; continue; }
-                    None => break,
+                if br.len() == 1 {
+                    match text[j..].find(']') {
+                        Some(e) => { shape = &text[j + 1..j + e]; j += e + 1; continue; }
+                        None => break,
+                    }
                 }
+                break;
             }
             if !text[j..].starts_with('{') {
                 break;
@@ -507,7 +642,35 @@ pub fn collect(text: &str) -> Value {
         if br.len() < 2 {
             continue;
         }
-        let name = br[0].trim().trim_start_matches('\\');
+        // [after code] following the 5th argument: \titlerule under the title
+        if br.len() == 5 {
+            let rest = &text[j..];
+            let t = rest.len() - rest.trim_start().len();
+            if rest[t..].starts_with('[') {
+                let mut d = 0;
+                for (i, c) in rest[t..].char_indices() {
+                    match c {
+                        '[' | '{' => d += 1,
+                        ']' | '}' => {
+                            d -= 1;
+                            if d == 0 {
+                                after_code = &rest[t + 1..t + i];
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // {\section}, {name=\section} or {name=\section, numberless} ("#section*")
+        let raw = br[0].trim().trim_start_matches("name=");
+        let (base, numberless) = match raw.split_once(',') {
+            Some((b, rest)) => (b.trim(), rest.contains("numberless")),
+            None => (raw, false),
+        };
+        let name_s = format!("{}{}", base.trim_start_matches('\\'), if numberless { "*" } else { "" });
+        let name = name_s.as_str();
         let f = br[1];
         let mut st = serde_json::Map::new();
         for z in ["Huge", "huge", "LARGE", "Large", "large", "normalsize", "small"] {
@@ -515,6 +678,40 @@ pub fn collect(text: &str) -> Value {
                 st.insert("size".into(), json!(z));
                 break;
             }
+        }
+        // \fontsize{14}{17}: size in pt
+        if let Some(k) = f.find("\\fontsize{") {
+            if let Some(pt) = f[k + 10..].split('}').next().and_then(|x| x.trim().parse::<f64>().ok()) {
+                st.insert("pt".into(), json!(pt));
+            }
+        }
+        if f.contains("\\sffamily") {
+            st.insert("sf".into(), json!(true));
+        }
+        if let Some(k) = after_code.find("\\titlerule") {
+            let th = after_code[k..].strip_prefix("\\titlerule[").and_then(|r| r.split(']').next()).and_then(length_pt).unwrap_or(0.4);
+            st.insert("rule".into(), json!(th));
+        }
+        // the title is drawn by a macro of the document (a panel, a box):
+        // \titleformat{\chapter}...{\prochapterpanel{\thechapter}{#1}}
+        let code = format!("{}{}", f, br.get(4).copied().unwrap_or(""));
+        const PLAIN: &[&str] = &["MakeUppercase", "uppercase", "textbf", "textit", "textsf", "textsc", "emph", "color", "textcolor", "hspace", "quad", "thechapter", "thesection", "thesubsection", "selectfont", "fontsize", "raggedright", "centering", "filcenter", "filright", "normalfont", "bfseries", "sffamily", "itshape", "Huge", "huge", "LARGE", "Large", "large", "normalsize", "small", "makebox", "space", "chaptertitlename", "probadge"];
+        let drawn = ["tcolorbox", "tikz", "colorbox", "\\rule", "\\hrule"].iter().any(|k| code.contains(k)) || {
+            let b4 = br.get(4).copied().unwrap_or("");
+            let mut user = false;
+            let mut i = 0;
+            while let Some(k) = b4[i..].find('\\') {
+                let a = i + k + 1;
+                let n: String = b4[a..].chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+                i = a + n.len().max(1);
+                if !n.is_empty() && !PLAIN.contains(&n.as_str()) && b4[i..].trim_start().starts_with('{') {
+                    user = true;
+                }
+            }
+            user && b4.contains("#1")
+        };
+        if drawn {
+            st.insert("drawn".into(), json!(true));
         }
         st.insert("bold".into(), json!(f.contains("\\bfseries")));
         st.insert("shape".into(), json!(shape));
@@ -587,6 +784,93 @@ pub fn collect(text: &str) -> Value {
     }
     out.insert("#inline".into(), Value::Object(inline));
     out.insert("#envs".into(), Value::Object(opening));
+    // opening and closing code of every environment (the last definition), and
+    // \AtBeginEnvironment hooks: what the page draws for an environment used
+    // inside a macro, and which booleans (\booltrue{vcontexto}) it turns on
+    let mut found: Vec<(String, usize, Option<String>, String, String)> = vec![];
+    for (cmd, xparse) in [("newenvironment", false), ("NewDocumentEnvironment", true), ("renewenvironment", false), ("RenewDocumentEnvironment", true)] {
+        for args in find_cmds(text, cmd) {
+            let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
+            let need = if xparse { 4 } else { 3 };
+            if br.len() < need {
+                continue;
+            }
+            let (n, opt) = if xparse { arg_spec(br[1]).unwrap_or((0, None)) } else { env_arity(&args) };
+            let k = if xparse { 2 } else { 1 };
+            found.push((br[0].trim().to_string(), n, opt, br[k].to_string(), br[k + 1].to_string()));
+        }
+    }
+    // a definition written inside another one's code (with ##1) holds only
+    // there: it goes to "#scoped", not here
+    let mut code = Map::new();
+    for (i, (name, n, opt, begin, end)) in found.iter().enumerate() {
+        let nested = found.iter().enumerate().any(|(j, o)| j != i && o.3.len() > begin.len() && o.3.contains(begin.as_str()) && o.3.contains(&format!("{{{}}}", name)));
+        if !nested {
+            code.insert(name.clone(), json!({"nargs": n, "optarg": opt, "begin": begin, "end": end}));
+        }
+    }
+    // definitions made inside an environment's opening code (`##1`): they hold
+    // only within it. pasexemplos redefines \itemreal, vgrupo, vcomentario...
+    let mut scoped = Map::new();
+    for (name, v) in &code {
+        let begin = v["begin"].as_str().unwrap_or("");
+        if !begin.contains("##") {
+            continue;
+        }
+        let inner = begin.replace("##", "#");
+        let d = defs(&inner);
+        let mut ec = Map::new();
+        for (cmd, xparse) in [("renewenvironment", false), ("RenewDocumentEnvironment", true), ("newenvironment", false), ("NewDocumentEnvironment", true)] {
+            for args in find_cmds(&inner, cmd) {
+                let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
+                let need = if xparse { 4 } else { 3 };
+                if br.len() < need || br.iter().any(|x| x.contains("##")) {
+                    continue;
+                }
+                let (n, opt) = if xparse { arg_spec(br[1]).unwrap_or((0, None)) } else { env_arity(&args) };
+                let k = if xparse { 2 } else { 1 };
+                ec.insert(br[0].trim().to_string(), json!({"nargs": n, "optarg": opt, "begin": br[k], "end": br[k + 1]}));
+            }
+        }
+        if d.as_object().map_or(false, |o| !o.is_empty()) || !ec.is_empty() {
+            scoped.insert(name.clone(), json!({"defs": d, "envcode": ec}));
+        }
+    }
+    out.insert("#scoped".into(), Value::Object(scoped));
+    // a frame drawn around columns by a macro the opening code calls
+    // (\PASAtivarBordaExemplos: tikz, draw=cinzapas!45, line width=.4pt)
+    let all_defs = defs(text);
+    for (name, v) in &code {
+        let begin = v["begin"].as_str().unwrap_or("");
+        let Some(st) = out.get_mut(name).and_then(|x| x.as_object_mut()) else { continue };
+        if !st.contains_key("cols") {
+            continue;
+        }
+        for m in begin.split('\\').skip(1) {
+            let cmd: String = m.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+            let Some(body) = all_defs.get(format!("\\{}", cmd)).and_then(|d| d["body"].as_str()) else { continue };
+            if !body.contains("tikzpicture") || !body.contains("\\draw") {
+                continue;
+            }
+            let opt = |k: &str| body.find(&format!("{}=", k)).map(|a| body[a + k.len() + 1..].split([',', ']']).next().unwrap_or("").trim().to_string());
+            if let Some(c) = opt("draw").and_then(|c| eval(&c, &colors)) {
+                st.insert("border".into(), json!(hex(c)));
+                st.insert("borderw".into(), json!(opt("line width").and_then(|w| length_pt(&w)).unwrap_or(0.4)));
+                st.insert("borderarc".into(), json!(opt("rounded corners").and_then(|w| length_pt(&w)).unwrap_or(0.0)));
+                break;
+            }
+        }
+    }
+    out.insert("#envcode".into(), Value::Object(code));
+    let mut hooks = Map::new();
+    for args in find_cmds(text, "AtBeginEnvironment") {
+        let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
+        if br.len() >= 2 {
+            let prev = hooks.get(br[0].trim()).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            hooks.insert(br[0].trim().to_string(), json!(format!("{}{}", prev, br[1])));
+        }
+    }
+    out.insert("#atbegin".into(), Value::Object(hooks));
     out.insert("#defs".into(), defs(text));
     Value::Object(out)
 }

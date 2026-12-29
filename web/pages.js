@@ -51,6 +51,7 @@ function setBuildStatus(st) {
   b.title = st.main ? 'Compiles ' + mainLabel(st.main) : '';
   markErrors();
   refreshPlay();
+  if (typeof pvBanner === 'function') pvBanner();
 }
 
 async function loadLayout() {
@@ -77,6 +78,7 @@ async function loadLayout() {
   collectCrops();
   loadPageKeys();
   placeBands();
+  pvRefresh();
   if (PG.show) await loadPdf();
 }
 
@@ -138,9 +140,9 @@ function collectCrops() {
   if (PG.cropTag !== tag) { PG.crops = new Map(); PG.cropPages = new Map(); PG.cropTag = tag; }
   PG.whole = new Set();
   keyBlocks();
-  for (const x of L.blocks) {
+  L.blocks.forEach((x, xi) => {
     const b = S.blocks[x.id];
-    if (!b || !x.f || !(x.f.length || (x.r.length && b.kind !== 'para'))) continue;
+    if (!b || !x.f || !(x.f.length || (x.r.length && b.kind !== 'para'))) return;
     const per = new Map();
     for (const r of [...x.f, ...x.r]) {
       const q = per.get(r[0]);
@@ -153,8 +155,19 @@ function collectCrops() {
     if (b.kind === 'raw' && /current page\b/.test(b.src)) {
       for (const p of per.keys()) { per.set(p, { p, x0: 1, y0: 1, x1: L.page_w - 1, y1: L.page_h - 1 }); PG.whole.add(p); }
     }
+    // a heading's boxes can reach into what follows it (titlesec's spacing,
+    // the \label line): stop where the next block's text starts on that page
+    if (b.kind === 'heading') {
+      for (const q of per.values()) {
+        for (let k = xi + 1; k < L.blocks.length; k++) {
+          const ys = (L.blocks[k].r || []).filter(r => r[0] === q.p && r[2] > q.y0 + 2).map(r => r[2]);
+          if (ys.length) { q.y1 = Math.min(q.y1, Math.min(...ys) - 1); break; }
+          if ((L.blocks[k].r || []).some(r => r[0] > q.p)) break;
+        }
+      }
+    }
     PG.crops.set(b.key, [...per.values()].filter(q => q.x1 - q.x0 > 3 && q.y1 - q.y0 > 1).sort((a, b) => a.p - b.p));
-  }
+  });
   for (const w of document.querySelectorAll('#page [data-crop]')) {
     const b = S.blocks[+w.dataset.crop];
     if (b) { w.classList.remove('silent'); if (!drawCrop(w, b)) { w.textContent = ''; w._other(); } }
@@ -271,6 +284,15 @@ function loadFonts() {
     fam = 'PdfBody, var(--f-serif)';
   } else fam = `${JSON.stringify(fs[0])}, var(--f-serif)`;
   page.style.setProperty('--f-body', fam);
+  // \sffamily of the document: the body font itself, a file of it, or a name
+  const sf = fs[4];
+  if (sf && sf === fs[0]) page.style.setProperty('--f-sans', fam);
+  else if (sf && /[-_\d]/.test(sf) && !/ /.test(sf)) {
+    const face = new FontFace('PdfSans', `url(/font/${sf}.otf), url(/font/${sf}.ttf)`);
+    document.fonts.add(face);
+    face.load().catch(() => document.fonts.delete(face));
+    page.style.setProperty('--f-sans', 'PdfSans, Inter, sans-serif');
+  } else if (sf && !/^(lmss|lmsans|cmss|ec-lmss)/.test(sf)) page.style.setProperty('--f-sans', `${JSON.stringify(sf)}, Inter, sans-serif`);
   document.fonts.ready.then(() => { if (PG.layout) placeBands(); });
 }
 
@@ -315,7 +337,10 @@ function buildPageShells() {
     list.append(sh);
     PG.observer.observe(sh);
   }
-  list.scrollTop = keepTop * PG.scale;
+  // the first build of this file: open the panel at its first page
+  const first = typeof pvPages === 'function' ? pvPages()[0] : null;
+  if (first && PG.panelAt !== S.path) { PG.panelAt = S.path; list.scrollTop = (first - 1) * (ph * PG.scale + 14); }
+  else list.scrollTop = keepTop * PG.scale;
   $('#pages-title').textContent = `Pages (${n})`;
   paintOverlays();
 }
@@ -333,8 +358,17 @@ async function renderPage(p) {
   if (seq !== PG.pdfSeq) return;
   const sh = $(`#pages-list .pg[data-p="${p}"]`);
   if (!sh) return;
-  sh.querySelectorAll('canvas').forEach(x => x.remove());
+  sh.querySelectorAll('canvas, .pg-img').forEach(x => x.remove());
   sh.prepend(c);
+  // the PDF has images as empty frames (faster build): lay the files over them
+  for (const m of (PG.layout && PG.layout.images) || []) {
+    if (m.p !== p || !/\.(png|jpe?g|webp|gif)$/i.test(m.file) || !imgOnPage(m)) continue;
+    const im = el('img', 'pg-img');
+    im.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(m.file)}`;
+    im.onerror = () => im.remove();
+    Object.assign(im.style, { left: m.x0 * PG.scale + 'px', top: m.y0 * PG.scale + 'px', width: (m.x1 - m.x0) * PG.scale + 'px', height: (m.y1 - m.y0) * PG.scale + 'px' });
+    sh.append(im);
+  }
 }
 
 // fill: from the top of the text block to the end of the page content
@@ -490,6 +524,7 @@ function applyGeometry() {
   });
   page.style.setProperty('--bs', (g.bs * BP * s).toFixed(3) + 'px');
   page.style.setProperty('--pt', (BP * s).toFixed(4) + 'px'); // 1 TeX pt on screen
+  page.style.setProperty('--th', (g.th * BP * s).toFixed(3) + 'px'); // \textheight
   page.style.setProperty('--ex', (0.4306 * g.fs * BP * s).toFixed(3) + 'px'); // 1 ex of Latin Modern
   page.style.setProperty('--pi', (g.pi * BP * s).toFixed(3) + 'px');
   page.style.setProperty('--bp', s.toFixed(4) + 'px');
@@ -507,7 +542,7 @@ function refit() {
   const d = $('#doc'), at = d.scrollTop / d.scrollHeight;
   if (applyGeometry()) { placeBands(); d.scrollTop = at * d.scrollHeight; }
 }
-function setZoom(z) { PG.zoom = z; refit(); }
+function setZoom(z) { PG.zoom = z; refit(); if (document.body.classList.contains('realpage')) pvRender(); }
 
 const cm = bp => (bp / 72 * 2.54).toFixed(1) + ' cm';
 
@@ -1025,46 +1060,23 @@ function markErrors() {
   }
 }
 
-// A main is a .tex file or a design applied to the open file ("design:V6:capitulos/x.tex").
-function mainLabel(m) {
-  const d = /^design:([^:]*):/.exec(m || '');
-  return d ? `design ${d[1]}` : m;
-}
+function mainLabel(m) { return m; }
 
-// Options: the project's designs (tex-editor.json), then the files with
-// \documentclass that include this one. Returns how many there are.
-async function fillDesigns(s) {
+// Outside a book: the files with \documentclass that include this one.
+// A book's file always compiles with the book (no choice). Returns how many.
+async function fillMains(s) {
   s.textContent = '';
   let r;
   try { r = await api('mains', { path: S.path }); } catch (_) { return 0; }
   const cur = r.main || '';
-  for (const d of r.designs || []) {
-    const o = el('option', '', d); o.value = 'd:' + d;
-    if (cur.startsWith(`design:${d}:`)) o.selected = true;
-    s.append(o);
-  }
   const files = r.mains || [];
-  if (files.length) {
-    const g = r.designs && r.designs.length ? el('optgroup') : s;
-    if (g !== s) { g.label = 'Main file'; s.append(g); }
-    for (const m of files) { const o = el('option', '', m); o.value = 'm:' + m; if (m === cur) o.selected = true; g.append(o); }
-  }
+  for (const m of files) { const o = el('option', '', m); o.value = m; if (m === cur) o.selected = true; s.append(o); }
   s.onchange = async () => {
-    const v = s.value;
-    if (v.startsWith('d:')) await api('setdesign', { design: v.slice(2) });
-    else await api('setmain', { path: S.path, main: v.slice(2) });
+    await api('setmain', { path: S.path, main: s.value });
     PG.seq = 0; PG.pdfSeq = 0; PG.layout = null;
-    if (s !== $('#design')) refreshDesign();
     scheduleBuild(10);
   };
-  return (r.designs || []).length + files.length;
-}
-
-async function refreshDesign() {
-  const s = $('#design');
-  const n = await fillDesigns(s);
-  // only worth showing when there is a choice to make
-  s.hidden = n < 2;
+  return files.length;
 }
 
 function showBuildInfo() {
@@ -1086,7 +1098,7 @@ function showBuildInfo() {
   const sel = el('div', 'mainsel');
   box.append(sel);
   const s = el('select');
-  fillDesigns(s).then(n => { if (n >= 2) sel.append(el('span', '', 'Compile with: '), s); });
+  fillMains(s).then(n => { if (n >= 2) sel.append(el('span', '', 'Compile with: '), s); });
   if (st.log) { const pre = el('pre', 'log', st.log); box.append(pre); }
   modal({ title: 'Compile', readOnlyHtml: box });
 }
@@ -1156,7 +1168,6 @@ function compileNow() {
 }
 
 hooks.open.push(() => {
-  refreshDesign();
   PG.layout = null; PG.seq = 0; PG.pdfSeq = 0; PG.rects = null; PG.focusIds = null; PG.lastFocusUnit = null;
   PG.keys = null; PG.keysSeq = null; PG.moved = [];
   $('#pages-list').textContent = '';

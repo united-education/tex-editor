@@ -38,6 +38,7 @@
   <button class="tb" id="b-redo" title="Redo (Ctrl+Y)">↷</button>
   <div class="sep"></div>
   <button class="tb" id="b-codes" title="Show hidden codes (comments, labels, spacing)">¶</button>
+  <button class="tb wide" id="b-mode" hidden>Edit text</button>
   <button class="tb wide" id="b-pages" title="Show the PDF pages alongside">PDF</button>
   <span class="zoom" title="Page zoom in the editor">
     <button class="tb" id="z-out">−</button><span id="zoom-v">—</span><button class="tb" id="z-in">+</button>
@@ -46,7 +47,6 @@
   <button class="tb wide" id="b-source" title="Show the .tex source alongside">Source</button>
   <button class="tb wide" id="b-diff" title="See what changed since the last save">Changes</button>
   <div class="grow"></div>
-  <select id="design" title="Design: the layout the page is compiled and drawn with" hidden></select>
   <button id="b-build" class="play" disabled>▶ Compile</button>
   <button id="build" class="build" title="Compile status">—</button>
   <span id="status"></span>
@@ -57,11 +57,11 @@
 <div id="banner" hidden></div>
 <main id="main">
   <aside id="files">
-    <select id="project" title="Project: shows only the files of that book" hidden></select>
+    <select id="book" title="Book: shows only its files; they compile with the book's main file" hidden></select>
     <input id="filter" placeholder="Filter files…" spellcheck="false">
     <div id="tree"></div>
   </aside>
-  <section id="doc"><div id="page" lang="pt-BR" spellcheck="true"></div></section>
+  <section id="doc"><div id="pv-banner" hidden></div><div id="pdfview"></div><div id="page" lang="pt-BR" spellcheck="true"></div></section>
   <div id="split-pages" class="split" role="separator" aria-orientation="vertical" aria-label="Resize the PDF panel" tabindex="0" title="Drag to resize · double-click to reset"></div>
   <aside id="pages" hidden>
     <div class="src-head"><span id="pages-title">Pages</span></div>

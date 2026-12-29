@@ -417,6 +417,10 @@ impl<'a> P<'a> {
 
     /// q points at `\begin{name}`; returns the index after `\end{name}`.
     fn env_end(&self, q: usize, lim: usize) -> Option<usize> {
+        // `\begin` at the end of an argument (a macro body, `\begin}`): no name to read
+        if q + 7 > lim || !self.s[q..].starts_with("\\begin{") {
+            return None;
+        }
         let ne = self.s[q + 7..lim].find('}')? + q + 7;
         let name = &self.s[q + 7..ne];
         let open = format!("\\begin{{{}}}", name);
@@ -1487,6 +1491,13 @@ mod tests {
         roundtrip("\\chapter{A química --- água}\n\nTexto ``aspas'' com 60\\,\\% e $x^2$.\n\\begin{itemize}[nosep]\n\\item Um \\textbf{dois};\n\\item Três\n\\end{itemize}\n");
         roundtrip("\\begin{resolvido}[T]\nA \\estrategia{Aplique os fatores a cada grama} b\n\\resolucao\n(a) x.\\end{resolvido}\n");
         roundtrip("{\\small Dados: TACO (2011), n\\textsuperscript{o}~9}\n% coment\n\\section{X}\\label{a}\n");
+    }
+
+    #[test]
+    fn begin_at_end_of_group() {
+        // expl3 in a style file: `\begin` with no environment name before the `}`
+        roundtrip("\\tl_replace_all:Nnn \\l_tmpa_tl {\\item\\leavevmode\\par\\begin} {\\X}\n");
+        roundtrip("Texto {\\begin}\n");
     }
 
     #[test]

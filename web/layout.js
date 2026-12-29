@@ -151,7 +151,7 @@ function onPageMove(e) {
   }
   if (u !== LY.hover) { placeGrip(u); if (u) hoverUnit(u); else showMeasure(null); }
   // image: width handle in the corner
-  const img = e.target.closest && e.target.closest('#page .macro[data-img] .mimg');
+  const img = e.target.closest && e.target.closest('#page .macro[data-img] .mimg, #page .blk[data-id] img.tv-img[data-file]');
   if (img) placeImgHandle(img);
 }
 
@@ -344,7 +344,7 @@ function openMenu(u, ev) {
   if (img) {
     const wrow = el('div', 'mwidths');
     wrow.append(el('span', 'ml', 'Width'));
-    const cur = parseFloat(img.dataset.w);
+    const cur = imgWidth(img);
     for (const w of [0.3, 0.4, 0.5, 0.6, 0.75, 0.92, 1]) {
       const b = el('button', 'chip' + (Math.abs(cur - w) < 0.005 ? ' on' : ''), Math.round(w * 100) + '%');
       b.onclick = () => { m.hidden = true; setImageWidth(img, w); };
@@ -447,22 +447,47 @@ function placeImgHandle(img) {
   LY.imgh.hidden = false;
 }
 
+// width of an image macro as a fraction of the line: its own [width], else
+// what the macro's rule gives it on the page now (height limit included)
+function imgWidth(mac) {
+  const pic = mac.querySelector('img.mimg');
+  if (mac.dataset.fit && pic && pic.offsetWidth) {
+    const cs = getComputedStyle(mac);
+    const line = mac.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    if (line > 0) return Math.min(1, Math.round(pic.offsetWidth / line * 100) / 100);
+  }
+  return parseFloat(mac.dataset.w) || 1;
+}
+
+// width of a plain \includegraphics (not a macro): written in its options
+function setGraphicWidth(img, w) {
+  const blk = img.closest('.blk[data-id]');
+  if (!blk) return;
+  const file = img.dataset.file;
+  const nth = [...blk.querySelectorAll('img.tv-img[data-file]')].filter(x => x.dataset.file === file).indexOf(img);
+  op('imgwidth', { id: +blk.dataset.id, file, nth: Math.max(0, nth), w: Math.round(w * 100) / 100 });
+}
+
 function onImgDown(e) {
   const img = LY.imgTarget;
   if (!img) return;
   e.preventDefault();
-  const mac = img.closest('.macro');
+  const plain = img.classList.contains('tv-img');
+  // a plain image measures against the line width of its block
+  const mac = plain ? img.closest('.blk[data-id]') : img.closest('.macro');
   const box = mac.getBoundingClientRect();
   const label = el('div', 'img-w');
   mac.append(label);
   LY.imgh.setPointerCapture(e.pointerId);
-  let w = parseFloat(mac.dataset.w) || 1;
+  const w0 = plain ? img.getBoundingClientRect().width / box.width : imgWidth(mac);
+  let w = w0;
   const move = ev => {
     // width relative to the text column (centered)
     const half = Math.abs(ev.clientX - (box.left + box.width / 2));
     w = Math.max(0.1, Math.min(1, (half * 2) / box.width));
     w = Math.round(w * 50) / 50;
     img.style.width = (w * 100) + '%';
+    img.style.height = '';
     label.textContent = Math.round(w * 100) + '%';
     LY.imgh.hidden = true;
   };
@@ -470,7 +495,8 @@ function onImgDown(e) {
     LY.imgh.removeEventListener('pointermove', move);
     LY.imgh.removeEventListener('pointerup', up);
     label.remove();
-    if (Math.abs(w - parseFloat(mac.dataset.w)) > 0.005) setImageWidth(mac, w);
+    if (Math.abs(w - w0) <= 0.005) return;
+    if (plain) setGraphicWidth(img, w); else setImageWidth(mac, w);
   };
   LY.imgh.addEventListener('pointermove', move);
   LY.imgh.addEventListener('pointerup', up);
@@ -700,7 +726,7 @@ function paintProps() {
   if (img) {
     const g = group('Width');
     const pic = img.querySelector('.mimg');
-    slider(g, Math.round(parseFloat(img.dataset.w) * 100), 10, 100, v => { if (pic) pic.style.width = v + '%'; }, v => setImageWidth(img, v / 100));
+    slider(g, Math.round(imgWidth(img) * 100), 10, 100, v => { if (pic) pic.style.width = v + '%'; }, v => setImageWidth(img, v / 100));
     const meta = JSON.parse(img.dataset.meta);
     const M = S.macros || {};
     if (meta.name === '\\imagem' && M['\\imagemH']) btn(g, 'Pin here', 'The image stays exactly in this place', () => setImageMacro(img, '\\imagemH'));

@@ -200,9 +200,15 @@ function renderMacro(n) {
     if (M) {
       const opt = n.args[0] && n.args[0].opt && M.opt ? parseFloat(n.args[0].raw) : NaN;
       const w = isNaN(opt) ? M.default : opt;
-      img.style.width = (w * 100).toFixed(1) + '%';
       e.dataset.img = '1';
       e.dataset.w = w;
+      if (isNaN(opt) && M.hmax) {
+        // no width of its own: the macro's rule, e.g. width=\linewidth,
+        // height=\PASImageHeight,keepaspectratio (as large as fits in both)
+        sizeImg(img, `width=${w}\\linewidth,height=${M.hmax},keepaspectratio`);
+        // its real width is measured when needed (imgWidth)
+        e.dataset.fit = '1';
+      } else img.style.width = (w * 100).toFixed(1) + '%';
     }
     e.append(img);
   }
@@ -396,13 +402,26 @@ function textBlock(b) {
   if (b.kind === 'heading') {
     e.dataset.h = b.env.replace(/\*$/, '');
     // preamble \titleformat: heading size and color as in the PDF
-    const tf = (S.styles || {})['#' + b.env.replace(/\*$/, '')];
+    // (the numberless form, \section*, may have a \titleformat of its own)
+    const st = S.styles || {}, base = st['#' + b.env.replace(/\*$/, '')];
+    const tf = b.env.endsWith('*') && st['#' + b.env] ? { ...base, ...st['#' + b.env], before: (base || {}).before, after: (base || {}).after } : base;
     if (tf) {
       e.classList.add('tf');
       if (tf.before != null) { e.style.setProperty('--hb', tf.before); e.style.setProperty('--ha', tf.after); e.classList.add('sp'); }
       if (tf.size) e.style.setProperty('--hsize', { Huge: 2.272, huge: 1.894, LARGE: 1.578, Large: 1.315, large: 1.096, normalsize: 1, small: 0.913 }[tf.size] + 'em');
+      if (tf.pt) e.style.setProperty('--hsize', `calc(${tf.pt} * var(--pt))`);
       if (tf.color) e.style.color = tf.color;
       if (tf.bold === false) e.style.fontWeight = '400';
+      if (tf.rule) { e.style.borderBottom = `calc(${tf.rule} * var(--pt)) solid color-mix(in srgb, currentColor 40%, white)`; e.style.paddingBottom = 'calc(2 * var(--pt))'; }
+      if (tf.drawn) {
+        // drawn by a macro of the document (panel, box): the PDF's picture of
+        // it, and the plain text to edit while the caret is in it
+        e.classList.add('drawn');
+        const pic = el('div', 'hcrop noread');
+        pic.contentEditable = 'false';
+        e.append(pic);
+        fromPdf(pic, b, () => { pic.textContent = ''; });
+      }
     }
   }
   // leading \noindent: no indent, as in the PDF
@@ -417,6 +436,11 @@ function textBlock(b) {
     if (e.querySelector('.atom[data-bad]')) {
       const w = el('div', 'raw');
       w.dataset.id = b.id;
+      // pictures come from their files: the PDF is compiled with empty frames
+      if (/\\includegraphics\b/.test(b.src)) {
+        const f = el('div', 'tv-pic');
+        if (!texInto(f, b.src).bad) { w.append(f); return w; }
+      }
       fromPdf(w, b, () => { w.classList.add('silent'); });
       return w;
     }
@@ -476,7 +500,8 @@ function envBox(b) {
     };
     for (const [k, v] of Object.entries(vars)) w.style.setProperty(k, v);
   }
-  const known = Object.keys(st).length > 0;
+  // a plain environment of the preamble (a label, columns): not a box
+  const known = Object.keys(st).length > 0 && !st.plain;
   if (!known && (DECL_SIZE[b.env] || DECL_ALIGN[b.env])) {
     // \begin{small}, \begin{centering}...: only changes the font size or alignment of its contents
     w.classList.add('plain', 'decl');
@@ -495,7 +520,8 @@ function envBox(b) {
   h.append(title);
   h.append(el('span', 'envname', b.env));
   // \newenvironment that isn't a box but prints its arguments: \textbf{#1}\par
-  const op0 = !known && b.args && b.args.length && (S.styles['#envs'] || {})[b.env];
+  // (columns environments set things up, they print nothing of their own)
+  const op0 = !known && !st.cols && ((b.args && b.args.length) || st.plain) && (S.styles['#envs'] || {})[b.env];
   if (op0) {
     envTitle(title, op0.body.replace(/\\begin\{[^}]*\}(\[[^\]]*\]|\{[^{}]*\})*/g, ''), op0, b);
     if (title.textContent.trim()) h.classList.add('opening');
@@ -509,6 +535,23 @@ function envBox(b) {
     if (DECL_ALIGN[b.env]) { body.style.textAlign = DECL_ALIGN[b.env]; body.classList.add('noindent', 'aligned'); }
   }
   if (st.fontupper) applyDecls(body, st.fontupper);
+  // columns as in the PDF: \begin{multicols}{2}, \columnsep, adjustwidth, \multicolsep
+  const mc = b.env.startsWith('multicols') && (b.src.match(/^\s*\\begin\{multicols\*?\}\s*\{(\d)\}/) || [])[1];
+  const cols = st.cols || (mc ? +mc : 0);
+  if (cols > 1) {
+    body.classList.add('cols');
+    body.style.columnCount = cols;
+    body.style.columnGap = `calc(${st.colsep ?? 10} * var(--pt, 1.33px))`;
+  }
+  if (st.ml != null) body.style.paddingLeft = `calc(${st.ml} * var(--pt, 1.33px))`;
+  if (st.mr != null) body.style.paddingRight = `calc(${st.mr} * var(--pt, 1.33px))`;
+  if (st.colskip != null) { w.style.marginTop = `calc(${st.colskip} * var(--pt, 1.33px))`; w.style.marginBottom = `calc(${st.colskip} * var(--pt, 1.33px))`; }
+  if (st.border) {
+    // the frame the style draws around the columns, at the padding's distance
+    const pt = v => `calc(${v} * var(--pt, 1.33px))`, pad = st.ml ?? 0;
+    Object.assign(body.style, { border: `${pt(st.borderw)} solid ${st.border}`, borderRadius: pt(st.borderarc), paddingTop: pt(pad), paddingBottom: pt(pad) });
+    if (st.colskip != null) { w.style.marginTop = pt(st.colskip - pad); w.style.marginBottom = pt(st.colskip - pad); }
+  }
   if (!known) w.classList.add('plain');
   // fixed text of the box, before and after what is typed in it
   if (st.list) body.dataset.kind = st.list;
@@ -592,6 +635,25 @@ function rawBlock(b) {
   return w;
 }
 
+// definitions an environment makes for its contents, on top of the outer ones
+function envScope(env, outer) {
+  const sc = ((S.styles || {})['#scoped'] || {})[env];
+  if (!sc) return outer;
+  const defs = { ...outer.defs, ...sc.defs };
+  delete defs['\\includegraphics']; // the page draws pictures itself
+  return { defs, envcode: { ...outer.envcode, ...sc.envcode } };
+}
+
+// booleans an environment turns on for what is inside it: \booltrue{x} in its
+// opening code, its \AtBeginEnvironment hook and its box's code
+function envBools(env, outer) {
+  const st = S.styles || {};
+  const code = [((st['#envcode'] || {})[env] || {}).begin, (st['#atbegin'] || {})[env], (st[env] || {}).before_upper].filter(Boolean).join('');
+  const b = new Set(outer);
+  for (const m of code.matchAll(/\\(booltrue|boolfalse)\s*\{([^{}]*)\}/g)) { if (m[1] === 'booltrue') b.add(m[2].trim()); else b.delete(m[2].trim()); }
+  return b;
+}
+
 function renderDoc(focus) {
   const page = $('#page');
   const doc = $('#doc');
@@ -599,6 +661,10 @@ function renderDoc(focus) {
   page.textContent = '';
   keyBlocks();
   const stack = [page];
+  const boolStack = [new Set()];
+  TV_BOOLS = boolStack[0];
+  const scopeStack = [{ defs: {}, envcode: {} }];
+  TV_SCOPE = scopeStack[0];
   for (const b of S.blocks) {
     const cur = stack[stack.length - 1];
     switch (b.kind) {
@@ -625,8 +691,10 @@ function renderDoc(focus) {
         cur.append(e);
         break;
       }
-      case 'begin': { const { wrap, body } = envBox(b); cur.append(wrap); stack.push(body); break; }
+      case 'begin': { const { wrap, body } = envBox(b); cur.append(wrap); stack.push(body); boolStack.push(envBools(b.env, TV_BOOLS)); TV_BOOLS = boolStack[boolStack.length - 1]; scopeStack.push(envScope(b.env, TV_SCOPE)); TV_SCOPE = scopeStack[scopeStack.length - 1]; break; }
       case 'end': if (stack.length > 1) {
+        boolStack.pop(); TV_BOOLS = boolStack[boolStack.length - 1];
+        scopeStack.pop(); TV_SCOPE = scopeStack[scopeStack.length - 1];
         const body = stack.pop();
         if (body._after) body.append(body._after);
         const w = body.classList.contains('list') ? body : body.parentElement;
@@ -1539,7 +1607,7 @@ function renderTree() {
     e.onclick = () => openFile(f);
     tree.append(e);
   };
-  // a project lists its content files in book order, grouped by part
+  // a book lists its files in book order, grouped by part
   if (S.entries) {
     let lastGroup = null;
     for (const x of S.entries) {
@@ -1564,19 +1632,19 @@ function applyListing(r) {
   S.entries = r.entries || null;
 }
 
-// Projects of tex-editor.json; "All files" lists every .tex of the folder.
-function setupProjects(names, cur) {
-  const s = $('#project');
+// Books of the folder (tex-editor/*.json): the side bar shows only the open
+// book's files. Without books, every .tex of the folder.
+function setupBooks(names, cur) {
+  const s = $('#book');
   s.textContent = '';
   if (!names || !names.length) { s.hidden = true; return; }
   for (const n of names) { const o = el('option', '', n); o.value = n; s.append(o); }
-  const all = el('option', '', 'All files'); all.value = ''; s.append(all);
-  s.value = cur || '';
+  s.value = cur || names[0];
   s.hidden = false;
   s.onchange = async () => {
     try {
       await commitDirty(false);
-      const r = await api('setproject', { project: s.value });
+      const r = await api('setbook', { book: s.value });
       applyListing(r);
       renderTree();
       if (S.files.length && !S.files.includes(S.path)) openFile(S.files[0]);
@@ -1814,7 +1882,7 @@ async function init() {
 
   const r = await api('init');
   applyListing(r);
-  setupProjects(r.projects, r.project);
+  setupBooks(r.books, r.book);
   let last = null;
   try { last = localStorage.getItem('tex-editor:last'); } catch (_) { /* no storage */ }
   const first = r.initial || (last && S.files.includes(last) ? last : null) || S.files[0];

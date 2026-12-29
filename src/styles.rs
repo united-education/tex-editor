@@ -308,6 +308,27 @@ fn arg_spec(spec: &str) -> Option<(usize, Option<String>)> {
     Some((n, opt))
 }
 
+/// xparse spec without its body argument (`O{} +b` -> "O{} ", true): the
+/// body of the environment is then the last argument of its code.
+fn spec_body(spec: &str) -> (String, bool) {
+    let mut out = String::new();
+    let mut d = 0;
+    let mut body = false;
+    for c in spec.chars() {
+        match c {
+            '{' => d += 1,
+            '}' => d -= 1,
+            'b' if d == 0 => {
+                body = true;
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    (out, body)
+}
+
 /// `\newtcolorbox{x}[2][default]{...}` -> (2, Some("default"))
 fn env_arity(args: &[(bool, &str)]) -> (usize, Option<String>) {
     let o: Vec<&str> = args.iter().skip(1).take_while(|a| a.0).map(|a| a.1).collect();
@@ -315,7 +336,59 @@ fn env_arity(args: &[(bool, &str)]) -> (usize, Option<String>) {
 }
 
 /// Reads the options of a tcolorbox: colors, rules, paddings, title and fonts.
+thread_local! {
+    /// tcolorbox styles of the document (\tcbset{propainel/.style={...}}),
+    /// set while `collect` reads it
+    static TCB_STYLES: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// \tcbset{name/.style={...}} and name/.append style={...}, in order.
+fn tcb_styles(text: &str) -> HashMap<String, String> {
+    let mut m: HashMap<String, String> = HashMap::new();
+    for a in find_cmds(text, "tcbset") {
+        let Some(o) = a.iter().find(|x| !x.0) else { continue };
+        for kv in split_top(o.1) {
+            let Some((k, v)) = kv.split_once('=') else { continue };
+            let k = k.trim();
+            let v = strip_braces(v.trim()).to_string();
+            if let Some(n) = k.strip_suffix("/.style") {
+                m.insert(n.trim().to_string(), v);
+            } else if let Some(n) = k.strip_suffix("/.append style") {
+                let e = m.entry(n.trim().to_string()).or_default();
+                e.push(',');
+                e.push_str(&v);
+            }
+        }
+    }
+    m
+}
+
+/// Options with the named styles they use written in place (propainel ->
+/// enhanced jigsaw, frame hidden, arc=2.6mm, ...), a few levels deep.
+fn expand_tcb(opts: &str, depth: usize) -> String {
+    if depth > 4 {
+        return opts.to_string();
+    }
+    TCB_STYLES.with(|t| {
+        let t = t.borrow();
+        split_top(opts)
+            .into_iter()
+            .map(|kv| {
+                let k = kv.trim();
+                if !k.contains('=') {
+                    if let Some(v) = t.get(k) {
+                        return expand_tcb(v, depth + 1);
+                    }
+                }
+                kv
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    })
+}
+
 fn box_style(opts: &str, colors: &HashMap<String, (f64, f64, f64)>) -> Map<String, Value> {
+    let opts = &expand_tcb(opts, 0);
     let mut st = Map::new();
     let mut boxrule_zero = false;
     let mut leftrule = false;
@@ -355,6 +428,39 @@ fn box_style(opts: &str, colors: &HashMap<String, (f64, f64, f64)>) -> Map<Strin
                     st.insert(k.replace(' ', "_"), json!(pt));
                 }
             }
+            // the title as a tab: boxed title style={colback=roxopas}
+            "boxed title style" => {
+                for kv2 in split_top(strip_braces(v)) {
+                    let mut it2 = kv2.splitn(2, '=');
+                    let k2 = it2.next().unwrap_or("").trim();
+                    let v2 = it2.next().unwrap_or("").trim();
+                    match k2 {
+                        "colback" | "colframe" => {
+                            if let Some(c) = eval(strip_braces(v2), colors) {
+                                st.insert(if k2 == "colback" { "colbacktitle".into() } else { "colframetitle".into() }, json!(hex(c)));
+                            }
+                        }
+                        "arc" | "left" | "right" | "top" | "bottom" => {
+                            if let Some(pt) = length_pt(v2) {
+                                st.insert(format!("title_{}", k2), json!(pt));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            k if k.starts_with("attach boxed title to") => {
+                st.insert("boxedtitle".into(), json!(true));
+                for (key, name) in [("xshift", "title_x"), ("yshift", "title_y")] {
+                    if let Some(a) = v.find(key) {
+                        let r = v[a + key.len()..].trim_start().trim_start_matches('=');
+                        let val: String = r.trim().chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || c.is_ascii_alphabetic()).collect();
+                        if let Some(pt) = length_pt(&val) {
+                            st.insert(name.into(), json!(pt));
+                        }
+                    }
+                }
+            }
             "frame hidden" | "frame empty" => {
                 st.insert("frame_hidden".into(), json!(true));
             }
@@ -385,6 +491,139 @@ fn box_style(opts: &str, colors: &HashMap<String, (f64, f64, f64)>) -> Map<Strin
     st.insert("tcb".into(), json!(true));
     if boxrule_zero && leftrule {
         st.insert("bar".into(), json!(true));
+    }
+    st
+}
+
+/// The opening code with the macros it calls that open a layout (columns,
+/// a box, side margins) written in place, one level deep.
+fn expand_layout_macros(code: &str, all: &Value) -> String {
+    let p = P::new(code);
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(k) = code[i..].find('\\') {
+        let a = i + k;
+        let name: String = code[a + 1..].chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        out.push_str(&code[i..a]);
+        i = a + 1 + name.len().max(1);
+        let Some(d) = all.get(format!("\\{}", name)) else {
+            out.push_str(&code[a..i.min(code.len())]);
+            continue;
+        };
+        let body = d["body"].as_str().unwrap_or("");
+        if !["\\begin{multicols}", "\\begin{tcolorbox}", "\\begin{adjustwidth}"].iter().any(|x| body.contains(x)) || body.contains("##") {
+            out.push_str(&code[a..i]);
+            continue;
+        }
+        // its arguments, {...} after the name
+        let n = d["n"].as_u64().unwrap_or(0) as usize;
+        let mut args = vec![];
+        let mut j = i;
+        for _ in 0..n {
+            if !code[j..].starts_with('{') {
+                break;
+            }
+            let Some(e) = p.match_brace(j, code.len()) else { break };
+            args.push(code[j + 1..e - 1].to_string());
+            j = e;
+        }
+        let mut b = body.to_string();
+        for (k, v) in args.iter().enumerate() {
+            b = b.replace(&format!("#{}", k + 1), v);
+        }
+        out.push_str(&b);
+        i = j;
+    }
+    out.push_str(&code[i.min(code.len())..]);
+    out
+}
+
+/// \ifstrequal{a}{b}{yes}{no}, \ifstrempty{a}{yes}{no} with literal text,
+/// and \ifbool{name}{yes}{no} for the boolean given, settled in the text.
+fn resolve_conds(code: &str, b: Option<(&str, bool)>) -> String {
+    let mut s = code.to_string();
+    for _ in 0..50 {
+        let p = P::new(&s);
+        let grp = |j: usize| -> Option<(String, usize)> {
+            let t = s[j..].len() - s[j..].trim_start().len();
+            let j = j + t;
+            if !s[j..].starts_with('{') {
+                return None;
+            }
+            let e = p.match_brace(j, s.len())?;
+            Some((s[j + 1..e - 1].to_string(), e))
+        };
+        let mut changed = None;
+        for (cmd, n) in [("\\ifstrequal", 4), ("\\ifstrempty", 3), ("\\ifbool", 3)] {
+            let Some(a) = s.find(cmd) else { continue };
+            let mut j = a + cmd.len();
+            let mut g = vec![];
+            for _ in 0..n {
+                match grp(j) {
+                    Some((x, e)) => {
+                        g.push(x);
+                        j = e;
+                    }
+                    None => break,
+                }
+            }
+            if g.len() < n {
+                continue;
+            }
+            let yes = match cmd {
+                "\\ifstrequal" => {
+                    if g[0].contains('#') || g[1].contains('#') {
+                        continue;
+                    }
+                    g[0].trim() == g[1].trim()
+                }
+                "\\ifstrempty" => {
+                    if g[0].contains('#') {
+                        continue;
+                    }
+                    g[0].trim().is_empty()
+                }
+                _ => match b {
+                    Some((name, v)) if name == g[0].trim() => v,
+                    _ => continue,
+                },
+            };
+            let pick = if yes { &g[n - 2] } else { &g[n - 1] };
+            changed = Some(format!("{}{}{}", &s[..a], pick, &s[j..]));
+            break;
+        }
+        match changed {
+            Some(x) => s = x,
+            None => break,
+        }
+    }
+    s
+}
+
+/// What an opening code draws: a box (\begin{tcolorbox}[...] or a box of
+/// the preamble), else columns and margins, plus the label it prints.
+fn env_style(code: &str, boxes: &Map<String, Value>, lens: &HashMap<String, f64>, colors: &HashMap<String, (f64, f64, f64)>, common: &str) -> Map<String, Value> {
+    if let Some(a) = code.find("\\begin{tcolorbox}") {
+        let after = &code[a + "\\begin{tcolorbox}".len()..];
+        let mut opts = bracket(after.trim_start()).unwrap_or("").to_string();
+        // lengths of the preamble written by name: left=\PASExemplosPadding
+        let mut names: Vec<(&String, &f64)> = lens.iter().collect();
+        names.sort_by(|x, y| y.0.len().cmp(&x.0.len()));
+        for (k, v) in names {
+            opts = opts.replace(k.as_str(), &format!("{:.3}pt", v));
+        }
+        return box_style(&format!("{}{}", common, opts), colors);
+    }
+    if let Some(a) = code.find("\\begin{") {
+        let inner = code[a + 7..].split('}').next().unwrap_or("");
+        if let Some(Value::Object(b)) = boxes.get(inner) {
+            return b.clone();
+        }
+    }
+    let mut st = env_layout(code, lens).unwrap_or_default();
+    st.insert("plain".into(), json!(true));
+    if !code.contains("multicols") && code.len() < 600 {
+        st.insert("opening".into(), json!(code));
     }
     st
 }
@@ -441,6 +680,7 @@ fn env_layout(begin: &str, lens: &HashMap<String, f64>) -> Option<Map<String, Va
 /// what the document really includes: a color redefined in an unused preamble
 /// would be drawn wrong.
 pub fn collect(text: &str) -> Value {
+    TCB_STYLES.with(|t| *t.borrow_mut() = tcb_styles(text));
     let mut colors = base_colors();
     for args in find_cmds(text, "definecolor") {
         let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
@@ -524,7 +764,8 @@ pub fn collect(text: &str) -> Value {
             let name = br[0].trim();
             let br_spec = if xparse { br[1] } else { "" };
             let br_begin = br[if xparse { 2 } else { 1 }];
-            if br_begin.contains('#') {
+            // (+b: the body is an argument, the code is the whole environment, not a title)
+            if br_begin.contains('#') && !(xparse && br_spec.contains('b')) {
                 let (n, opt) = if xparse { arg_spec(br_spec).unwrap_or((0, None)) } else { env_arity(&args) };
                 opening.insert(name.into(), json!({"nargs": n, "optarg": opt, "body": br_begin}));
             }
@@ -594,7 +835,7 @@ pub fn collect(text: &str) -> Value {
                 l.insert("nargs".into(), json!(n));
                 l.insert("optarg".into(), json!(opt));
                 // what it prints when it opens: \PASRotuloExemplo{ambarpas}{COMO A BANCA COBRA PAS}
-                if !br_begin.contains("multicols") && br_begin.len() < 600 {
+                if !br_begin.contains("multicols") && br_begin.len() < 600 && !(xparse && br[1].contains('b')) {
                     opening.insert(name.into(), json!({"nargs": n, "optarg": opt, "body": br_begin}));
                 } else {
                     opening.remove(name);
@@ -787,7 +1028,8 @@ pub fn collect(text: &str) -> Value {
     // opening and closing code of every environment (the last definition), and
     // \AtBeginEnvironment hooks: what the page draws for an environment used
     // inside a macro, and which booleans (\booltrue{vcontexto}) it turns on
-    let mut found: Vec<(String, usize, Option<String>, String, String)> = vec![];
+    let mut found: Vec<(String, usize, Option<String>, String, String, bool, bool)> = vec![];
+    let mut bodyargs: Vec<String> = vec![];
     for (cmd, xparse) in [("newenvironment", false), ("NewDocumentEnvironment", true), ("renewenvironment", false), ("RenewDocumentEnvironment", true)] {
         for args in find_cmds(text, cmd) {
             let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
@@ -795,18 +1037,123 @@ pub fn collect(text: &str) -> Value {
             if br.len() < need {
                 continue;
             }
-            let (n, opt) = if xparse { arg_spec(br[1]).unwrap_or((0, None)) } else { env_arity(&args) };
+            let (spec, bodyarg) = if xparse { spec_body(br[1]) } else { (String::new(), false) };
+            let (n, opt) = if xparse { arg_spec(&spec).unwrap_or((0, None)) } else { env_arity(&args) };
             let k = if xparse { 2 } else { 1 };
-            found.push((br[0].trim().to_string(), n, opt, br[k].to_string(), br[k + 1].to_string()));
+            found.push((br[0].trim().to_string(), n, opt, br[k].to_string(), br[k + 1].to_string(), cmd.starts_with("renew") || cmd.starts_with("Renew"), bodyarg));
         }
     }
     // a definition written inside another one's code (with ##1) holds only
     // there: it goes to "#scoped", not here
     let mut code = Map::new();
-    for (i, (name, n, opt, begin, end)) in found.iter().enumerate() {
-        let nested = found.iter().enumerate().any(|(j, o)| j != i && o.3.len() > begin.len() && o.3.contains(begin.as_str()) && o.3.contains(&format!("{{{}}}", name)));
+    let mut renewed: Vec<String> = vec![];
+    for (i, (name, n, opt, begin, end, renew, bodyarg)) in found.iter().enumerate() {
+        // inside another environment's code, or written with ##1 only (its
+        // parameters doubled: it is defined inside a macro's body)
+        let all_doubled = |t: &str| {
+            let b = t.as_bytes();
+            let mut k = 0;
+            let mut any = false;
+            while k < b.len() {
+                if b[k] == b'#' {
+                    if k + 1 < b.len() && b[k + 1] == b'#' {
+                        any = true;
+                        k += 2;
+                        continue;
+                    }
+                    return false;
+                }
+                k += 1;
+            }
+            any
+        };
+        let nested = (*n > 0 && all_doubled(&format!("{}{}", begin, end)))
+            || found.iter().enumerate().any(|(j, o)| j != i && o.3.len() > begin.len() && o.3.contains(begin.as_str()) && o.3.contains(&format!("{{{}}}", name)));
         if !nested {
-            code.insert(name.clone(), json!({"nargs": n, "optarg": opt, "begin": begin, "end": end}));
+            code.insert(name.clone(), json!({"nargs": n, "optarg": opt, "begin": begin, "end": end, "bodyarg": bodyarg}));
+            if *bodyarg {
+                bodyargs.push(name.clone());
+            } else {
+                bodyargs.retain(|x| x != name);
+            }
+            if *renew {
+                renewed.push(name.clone());
+            }
+        }
+    }
+    // How each environment is drawn, from its last definition, with the
+    // layout macros it calls expanded: a box, columns, or a plain label. It
+    // can depend on how it is used: \ifstrequal{#1}{uma} (a variant per
+    // argument, "byarg") and \ifbool{vcontexto} (a variant per boolean, "bybool").
+    {
+        let all = defs(text);
+        let boxes: Map<String, Value> = out.iter().filter(|(_, v)| v.get("tcb").is_some()).map(|(k, v)| (k.clone(), v.clone())).collect();
+        for (name, v) in &code {
+            let _ = &renewed;
+            let begin = v["begin"].as_str().unwrap_or("");
+            if begin.contains("##") && !begin.contains("multicols") && !begin.contains("tcolorbox") && !begin.contains("\\begin{") {
+                continue;
+            }
+            let n = v["nargs"].as_u64().unwrap_or(0) as usize;
+            let opt = v["optarg"].as_str().map(String::from);
+            let expanded = expand_layout_macros(begin, &all);
+            let variant = |arg1: Option<&str>, b: Option<(&str, bool)>| -> Map<String, Value> {
+                let mut c = expanded.clone();
+                if let Some(a) = arg1.or(opt.as_deref()) {
+                    c = c.replace("#1", a);
+                }
+                let c = resolve_conds(&c, b);
+                let mut st = env_style(&c, &boxes, &lens, &colors, &common);
+                if bodyargs.contains(name) {
+                    st.remove("opening");
+                }
+                // the label keeps #1: each use fills it with its own argument
+                if st.contains_key("opening") {
+                    let keep = resolve_conds(&expanded, b);
+                    let keep = match arg1 {
+                        Some(a) => resolve_conds(&keep.replace("{#1}", &format!("{{{}}}", a)), b),
+                        None => keep,
+                    };
+                    st.insert("opening".into(), json!(keep));
+                }
+                st.insert("nargs".into(), json!(n));
+                st.insert("optarg".into(), json!(opt));
+                st
+            };
+            let mut st = variant(None, None);
+            // a boolean that changes the layout: one of its branches opens an environment
+            let mut from = 0;
+            while let Some(k) = expanded[from..].find("\\ifbool{") {
+                let a = from + k + 8;
+                from = a;
+                let Some(e) = expanded[a..].find('}') else { break };
+                let b = expanded[a..a + e].trim().to_string();
+                let rest = &expanded[a + e + 1..];
+                let branches = &rest[..rest.len().min(400)];
+                if !branches.trim_start().starts_with('{') || !branches.contains("\\begin{") || branches.contains("##") {
+                    continue;
+                }
+                let on = variant(None, Some((&b, true)));
+                let off = variant(None, Some((&b, false)));
+                st = off.clone();
+                st.insert("bybool".into(), json!({"name": b, "on": on, "off": off}));
+                break;
+            }
+            // literals compared with the first argument
+            let mut byarg = Map::new();
+            let mut from = 0;
+            while let Some(k) = expanded[from..].find("\\ifstrequal{#1}{") {
+                let a = from + k + "\\ifstrequal{#1}{".len();
+                from = a;
+                if let Some(e) = expanded[a..].find('}') {
+                    let lit = expanded[a..a + e].trim().to_string();
+                    byarg.insert(lit.clone(), Value::Object(variant(Some(&lit), None)));
+                }
+            }
+            if !byarg.is_empty() {
+                st.insert("byarg".into(), Value::Object(byarg));
+            }
+            out.insert(name.clone(), Value::Object(st));
         }
     }
     // definitions made inside an environment's opening code (`##1`): they hold
@@ -827,9 +1174,10 @@ pub fn collect(text: &str) -> Value {
                 if br.len() < need || br.iter().any(|x| x.contains("##")) {
                     continue;
                 }
-                let (n, opt) = if xparse { arg_spec(br[1]).unwrap_or((0, None)) } else { env_arity(&args) };
+                let (spec, bodyarg) = if xparse { spec_body(br[1]) } else { (String::new(), false) };
+                let (n, opt) = if xparse { arg_spec(&spec).unwrap_or((0, None)) } else { env_arity(&args) };
                 let k = if xparse { 2 } else { 1 };
-                ec.insert(br[0].trim().to_string(), json!({"nargs": n, "optarg": opt, "begin": br[k], "end": br[k + 1]}));
+                ec.insert(br[0].trim().to_string(), json!({"nargs": n, "optarg": opt, "begin": br[k], "end": br[k + 1], "bodyarg": bodyarg}));
             }
         }
         if d.as_object().map_or(false, |o| !o.is_empty()) || !ec.is_empty() {
@@ -837,11 +1185,29 @@ pub fn collect(text: &str) -> Value {
         }
     }
     out.insert("#scoped".into(), Value::Object(scoped));
+    // macros that, when called in the text, redefine others from there on
+    // (\PASPrepararExemplos renews \matcomentario): "#macroscoped"
+    let mut mscoped = Map::new();
+    for cmd in ["newcommand", "renewcommand", "providecommand", "DeclareRobustCommand"] {
+        for args in find_cmds(text, cmd) {
+            let br: Vec<&str> = args.iter().filter(|a| !a.0).map(|a| a.1).collect();
+            if br.len() < 2 || !br[br.len() - 1].contains("##") {
+                continue;
+            }
+            let name = br[0].trim();
+            let body = br[br.len() - 1];
+            let d = defs(&body.replace("##", "#"));
+            if d.as_object().map_or(false, |o| !o.is_empty()) {
+                mscoped.insert(name.to_string(), d);
+            }
+        }
+    }
+    out.insert("#macroscoped".into(), Value::Object(mscoped));
     // a frame drawn around columns by a macro the opening code calls
     // (\PASAtivarBordaExemplos: tikz, draw=cinzapas!45, line width=.4pt)
     let all_defs = defs(text);
     for (name, v) in &code {
-        let begin = v["begin"].as_str().unwrap_or("");
+        let begin = expand_layout_macros(v["begin"].as_str().unwrap_or(""), &all_defs);
         let Some(st) = out.get_mut(name).and_then(|x| x.as_object_mut()) else { continue };
         if !st.contains_key("cols") {
             continue;

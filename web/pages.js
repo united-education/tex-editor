@@ -75,11 +75,28 @@ async function loadLayout() {
   loadFonts();
   document.querySelectorAll('#page .atom.k-ref').forEach(paintAtom);
   numberHeadings();
+  markUnprinted();
   collectCrops();
   loadPageKeys();
   placeBands();
   pvRefresh();
   if (PG.show) await loadPdf();
+}
+
+// A paragraph with text that has no place in the PDF was not printed (the
+// style hid it: pasnaprova drops long introductions). It is hidden in the
+// page too, so the spacing is the PDF's; the ¶ button shows it.
+function markUnprinted() {
+  document.querySelectorAll('#page .unprinted').forEach(e => e.classList.remove('unprinted'));
+  const L = PG.layout;
+  if (!L || L.stale || !PG.rects || !PG.rects.size) return;
+  for (const e of document.querySelectorAll('#page .blk.para[data-id], #page .blk.item[data-id]')) {
+    const b = S.blocks[+e.dataset.id];
+    if (!b || !hasText(b.inl) || PG.rects.has(b.id) || (PG.rects.get(b.id) || []).length) continue;
+    // only where the file is being printed: between blocks that are on pages
+    if (b.id < Math.min(...PG.rects.keys()) || b.id > Math.max(...PG.rects.keys())) continue;
+    e.classList.add('unprinted');
+  }
 }
 
 // ------------------------------------------------------------- PDF
@@ -1199,7 +1216,7 @@ hooks.state.push(r => {
     refreshPlay();
   }
 });
-hooks.render.push(() => { numberHeadings(); placeBands(); markErrors(); PG.lastFocusUnit = null; });
+hooks.render.push(() => { numberHeadings(); markUnprinted(); placeBands(); markErrors(); PG.lastFocusUnit = null; });
 
 document.addEventListener('DOMContentLoaded', () => {
   $('#b-pages').onclick = () => togglePages();

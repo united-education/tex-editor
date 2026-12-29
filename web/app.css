@@ -582,3 +582,15 @@ body.realpage #pages, body.realpage #split-pages, body.realpage #props { display
 /* a page break inside columns: the columns end on that page and start again
    on the next one, as multicol does */
 #page .env-b.cols .pband, #page .env-b.cols > .pgx, #page .env-b.cols .pv-top { column-span: all; }
+/* not printed in the PDF (the style hid it): out of the page; ¶ shows it */
+body.pageview:not(.codes) #page .unprinted { display: none !important; }
+body.codes #page .unprinted { opacity: .45; outline: 1px dashed #c99; }
+body.codes #page .unprinted::before { content: "not printed in the PDF"; display: block; font: 600 10px Inter, sans-serif; color: #b55; text-indent: 0; }
+/* boxed title (attach boxed title to top left): a tab on the top edge */
+body.pageview #page .env.tcb.boxedtitle { overflow: visible; position: relative; margin-top: calc((var(--bskip) + 9 + var(--tpt) + var(--tpb) + var(--ty)) * var(--pt)); }
+body.pageview #page .env.tcb.boxedtitle > .env-h {
+  position: absolute; top: 0; left: calc((var(--tx) + var(--arc) * 0) * var(--pt)); max-width: 80%;
+  transform: translateY(calc(-100% - var(--ty) * var(--pt)));
+  padding: calc(var(--tpt) * var(--pt)) calc(var(--tpr) * var(--pt)) calc(var(--tpb) * var(--pt)) calc(var(--tpl) * var(--pt));
+  border-radius: calc(var(--tarc) * var(--pt)); z-index: 1;
+}

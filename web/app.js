@@ -327,12 +327,25 @@ function listMarker(list, n) {
   const env = list.dataset.kind || list.dataset.env, opt = list.dataset.opt || '';
   if (env === 'itemize' || env === 'compactitem') return list.dataset.depth % 2 ? '–' : '•';
   if (env === 'description') return '';
-  const m = opt.match(/label\s*=\s*\{?([^,\]}]*\\(Alph|alph|roman|Roman|arabic)\*[^,\]}]*)\}?/);
+  // label=\textbf{\arabic*.}, label=(\alph*): its value with balanced braces,
+  // the formatting commands dropped (the marker is plain text)
   let style = 'arabic', pre = '', post = '.';
-  if (m) {
-    style = m[2];
-    const parts = m[1].split(/\\(?:Alph|alph|roman|Roman|arabic)\*/);
-    pre = parts[0]; post = parts[1] || '';
+  const k = opt.search(/label\s*=/);
+  if (k >= 0) {
+    let j = opt.indexOf('=', k) + 1, d = 0, v = '';
+    while (j < opt.length && /\s/.test(opt[j])) j++;
+    for (; j < opt.length; j++) {
+      const c = opt[j];
+      if (c === '{') d++; else if (c === '}') { if (!d) break; d--; } else if ((c === ',' || c === ']') && !d) break;
+      v += c;
+    }
+    const mm = v.match(/\\(Alph|alph|roman|Roman|arabic)\*/);
+    if (mm) {
+      style = mm[1];
+      const plain = t => t.replace(/\\(textbf|textit|emph|textsf|textup|bfseries|itshape|sffamily|upshape|normalfont)\b/g, '').replace(/[{}]/g, '');
+      const parts = v.split(mm[0]);
+      pre = plain(parts[0]); post = plain(parts[1] || '');
+    }
   }
   const roman = k => { const v = [[10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]; let r = ''; for (const [a, s] of v) while (k >= a) { r += s; k -= a; } return r; };
   const f = { Alph: String.fromCharCode(64 + n), alph: String.fromCharCode(96 + n), roman: roman(n), Roman: roman(n).toUpperCase(), arabic: String(n) }[style];
@@ -474,7 +487,11 @@ function envBox(b) {
     l.style.setProperty('--itemgap', gap);
     return { wrap: l, body: l };
   }
-  const st = S.styles[b.env] || inlineStyle(b) || {};
+  let st = S.styles[b.env] || inlineStyle(b) || {};
+  // the variant for this use: by its first argument ([uma]) or by a boolean
+  // the environments around it turned on (vcontexto)
+  if (st.byarg) { const a0 = (b.args || [])[0]; const v = a0 && st.byarg[(a0.v || '').trim()]; if (v) st = v; }
+  if (st.bybool) st = TV_BOOLS.has(st.bybool.name) ? st.bybool.on : st.bybool.off;
   const w = el('div', 'env');
   w.dataset.env = b.env;
   w.dataset.begin = b.id;
@@ -498,7 +515,13 @@ function envBox(b) {
       '--ptop': st.top ?? 5.69, '--pbot': st.bottom ?? 5.69, '--ttop': st.toptitle ?? 0, '--tbot': st.bottomtitle ?? 0,
       '--bskip': st.before_skip ?? 4.1, '--askip': st.after_skip ?? 4.1,
     };
+    if (st.frame_hidden) Object.assign(vars, { '--trule': 0, '--brule': 0, '--lrule': 0, '--rrule': 0 });
     for (const [k, v] of Object.entries(vars)) w.style.setProperty(k, v);
+    if (st.boxedtitle) {
+      // the title as a tab on the top edge (attach boxed title to top left)
+      w.classList.add('boxedtitle');
+      for (const [k, v] of Object.entries({ '--tx': st.title_x ?? 0, '--ty': st.title_y ?? 0, '--tarc': st.title_arc ?? 2.85, '--tpl': st.title_left ?? 4, '--tpr': st.title_right ?? 4, '--tpt': st.title_top ?? 1, '--tpb': st.title_bottom ?? 1 })) w.style.setProperty(k, v);
+    }
   }
   // a plain environment of the preamble (a label, columns): not a box
   const known = Object.keys(st).length > 0 && !st.plain;
@@ -521,7 +544,7 @@ function envBox(b) {
   h.append(el('span', 'envname', b.env));
   // \newenvironment that isn't a box but prints its arguments: \textbf{#1}\par
   // (columns environments set things up, they print nothing of their own)
-  const op0 = !known && !st.cols && ((b.args && b.args.length) || st.plain) && (S.styles['#envs'] || {})[b.env];
+  const op0 = !known && !st.cols && (st.opening != null ? { nargs: st.nargs || 0, optarg: st.optarg, body: st.opening } : ((b.args && b.args.length) || st.plain) && (S.styles['#envs'] || {})[b.env]);
   if (op0) {
     envTitle(title, op0.body.replace(/\\begin\{[^}]*\}(\[[^\]]*\]|\{[^{}]*\})*/g, ''), op0, b);
     if (title.textContent.trim()) h.classList.add('opening');
@@ -646,9 +669,27 @@ function envScope(env, outer) {
 
 // booleans an environment turns on for what is inside it: \booltrue{x} in its
 // opening code, its \AtBeginEnvironment hook and its box's code
+// code without the definitions written inside it (their code runs later,
+// when what they define is used)
+function stripDefs(code) {
+  const re = /\\(?:(?:Renew|New|Declare|Provide)Document(?:Environment|Command)|(?:re)?newenvironment|(?:re)?newcommand|providecommand|def\\[a-zA-Z@]+|gdef\\[a-zA-Z@]+|apptocmd|pretocmd|patchcmd)\*?/g;
+  let out = '', i = 0, m;
+  while ((m = re.exec(code))) {
+    out += code.slice(i, m.index);
+    let j = m.index + m[0].length;
+    // its arguments: {name}{spec}[n][default]{begin}{end}
+    for (let k = 0; k < 6; k++) {
+      while (/\s/.test(code[j] || '')) j++;
+      if (code[j] === '{' || code[j] === '[') { const e = tvClose(code, j); if (e < 0) break; j = e + 1; } else if (code[j] === '\\' && k === 0) { const n = code.slice(j).match(/^\\[a-zA-Z@]+/); j += n ? n[0].length : 1; } else break;
+    }
+    i = j; re.lastIndex = j;
+  }
+  return out + code.slice(i);
+}
+
 function envBools(env, outer) {
   const st = S.styles || {};
-  const code = [((st['#envcode'] || {})[env] || {}).begin, (st['#atbegin'] || {})[env], (st[env] || {}).before_upper].filter(Boolean).join('');
+  const code = stripDefs([((st['#envcode'] || {})[env] || {}).begin, (st['#atbegin'] || {})[env], (st[env] || {}).before_upper].filter(Boolean).join(''));
   const b = new Set(outer);
   for (const m of code.matchAll(/\\(booltrue|boolfalse)\s*\{([^{}]*)\}/g)) { if (m[1] === 'booltrue') b.add(m[2].trim()); else b.delete(m[2].trim()); }
   return b;
@@ -665,8 +706,15 @@ function renderDoc(focus) {
   TV_BOOLS = boolStack[0];
   const scopeStack = [{ defs: {}, envcode: {} }];
   TV_SCOPE = scopeStack[0];
+  const msc = (S.styles || {})['#macroscoped'] || {};
   for (const b of S.blocks) {
     const cur = stack[stack.length - 1];
+    // \PASPrepararExemplos: redefines macros from here on, at this level
+    const callm = b.src && /^\s*\\([a-zA-Z@]+)/.exec(b.src);
+    if (callm && msc['\\' + callm[1]] && (b.kind === 'cmd' || b.kind === 'para')) {
+      TV_SCOPE = { defs: { ...TV_SCOPE.defs, ...msc['\\' + callm[1]] }, envcode: TV_SCOPE.envcode };
+      scopeStack[scopeStack.length - 1] = TV_SCOPE;
+    }
     switch (b.kind) {
       case 'blank': break;
       case 'comment': { const c = el('div', 'comment', b.src.replace(/\n$/, '')); c.dataset.id = b.id; cur.append(c); break; }

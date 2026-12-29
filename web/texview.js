@@ -32,7 +32,8 @@ const TV_ACCENT = { "'": '\u0301', '`': '\u0300', '^': '\u0302', '"': '\u0308', 
 const TV_SILENT = {
   noindent: 0, indent: 0, leavevmode: 0, selectfont: 0, relax: 0, protect: 0, strut: 0, null: 0, nobreak: 0, allowbreak: 0, nopagebreak: 0, pagebreak: 0, unskip: 0,
   ignorespaces: 0, ignorespacesafterend: 0, phantomsection: 0, FloatBarrier: 0, sloppy: 0, fussy: 0, raggedbottom: 0, flushbottom: 0, boldmath: 0, unboldmath: 0, nolinebreak: 0, linebreak: 0,
-  needspace: 1, Needspace: 1, sbox: 2, savebox: 2, index: 1, enlargethispage: 1, hyphenation: 1, pagestyle: 1, thispagestyle: 1, stepcounter: 1, refstepcounter: 1, bookmark: 1, pagenumbering: 1, hypersetup: 1, sisetup: 1,
+  needspace: 1, Needspace: 1, sbox: 2, savebox: 2, index: 1, typeout: 1, message: 1, wlog: 1, PackageInfo: 2, PackageWarning: 2,
+  PackageWarningNoLine: 2, ClassWarning: 2, ClassInfo: 2, GenericWarning: 2, GenericInfo: 2, newsavebox: 1, newlength: 1, newcount: 1, enlargethispage: 1, hyphenation: 1, pagestyle: 1, thispagestyle: 1, stepcounter: 1, refstepcounter: 1, bookmark: 1, pagenumbering: 1, hypersetup: 1, sisetup: 1,
   setlength: 2, addtolength: 2, setcounter: 2, addtocounter: 2, renewcommand: 2, newcommand: 2, providecommand: 2, markboth: 2, captionsetup: 1, setstretch: 1, tcbset: 1, markright: 1,
   addcontentsline: 3, definecolor: 3, colorlet: 2, vphantom: 1, hypertarget: 1, pdfbookmark: 2, setlist: 1, glsadd: 1, nocite: 1, newpage: 0, clearpage: 0, cleardoublepage: 0,
 };
@@ -366,7 +367,10 @@ function texInto(root, src, opt = {}) {
         case 'hangafter': case 'emergencystretch': case 'tolerance': case 'pretolerance': case 'hyphenpenalty': case 'exhyphenpenalty':
         case 'linepenalty': case 'clubpenalty': case 'widowpenalty': case 'parfillskip': case 'spaceskip': case 'xspaceskip': case 'looseness': {
           // register assignment (\leftskip=3mm plus 1fil): prints nothing
-          const m = s.slice(i).match(/^\s*=?\s*(-?[\d.]*\s*(?:pt|bp|mm|cm|in|em|ex|sp|fil+|\\[a-zA-Z]+)?)(\s*plus\s*-?[\d.]*\s*(?:pt|mm|cm|em|ex|fil+|\\[a-zA-Z]+))?(\s*minus\s*-?[\d.]*\s*(?:pt|mm|cm|em|ex|fil+|\\[a-zA-Z]+))?/);
+          // a number with its unit (a register name only right after the number:
+          // \clubpenalty=10000\widowpenalty=... is two assignments)
+          const DIM = '\\\\(?:linewidth|textwidth|columnwidth|hsize|baselineskip|parindent|parskip|textheight)';
+          const m = s.slice(i).match(new RegExp(`^\\s*=?\\s*((?:-?[\\d.]+\\s*(?:pt|bp|mm|cm|in|em|ex|sp|fil+|${DIM})?)|${DIM}|\\\\[a-zA-Z@]+)(\\s*plus\\s*-?[\\d.]*\\s*(?:pt|mm|cm|em|ex|fil+|${DIM}))?(\\s*minus\\s*-?[\\d.]*\\s*(?:pt|mm|cm|em|ex|fil+|${DIM}))?`));
           if (m) {
             i += m[0].length;
             const len = tvLen(m[1] || '');
@@ -375,6 +379,16 @@ function texInto(root, src, opt = {}) {
           }
           return;
         }
+        case 'setbox': {
+          // \setbox\x=\vbox{...}: a measurement, nothing printed
+          const m = s.slice(i).match(/^\s*(\\[a-zA-Z@]+|\d+)\s*=?\s*(\\[a-zA-Z]+)?\s*/);
+          if (m) i += m[0].length;
+          while (s[i] === ' ') i++;
+          if (s[i] === '{') arg();
+          return;
+        }
+        case 'global': case 'immediate': return;
+        case 'write': { arg(); arg(); return; }
         case 'tikz': {
           // the common label: \tikz[baseline=..]\node[fill=c, text=white, font=.., rounded corners=4pt, inner xsep=6pt](p){Text};
           optArg(); ws();
@@ -500,8 +514,10 @@ function texInto(root, src, opt = {}) {
               if (n === 0 && c.optarg != null) { const o = optArg(); vals.push(o ?? c.optarg); } else vals.push(arg());
             }
             body = s.slice(i, end - close.length);
+            // +b: the body is the last argument of the code, not after it
+            if (c.bodyarg) vals.push(body);
             const fill = t => t.replace(/#(\d)/g, (m, d) => vals[d - 1] ?? '');
-            const code = tvBools(fill(c.begin) + body + fill(c.end), TV_BOOLS);
+            const code = tvBools(fill(c.begin) + (c.bodyarg ? '' : body) + fill(c.end), TV_BOOLS);
             if (depth < 20) sub(code, null, 'tv-block'); else st.bad = true;
           } else st.bad = true;
           i = end;
@@ -510,6 +526,10 @@ function texInto(root, src, opt = {}) {
         default: {
           if (/^the[a-z]+$/.test(name) && opt.counters && opt.counters[name]) { text(cur, opt.counters[name]); return; }
           if (name === 'chaptertitlename' || name === 'chaptername') { text(cur, 'Capítulo'); return; }
+          // \hsize=\linewidth, \count@=3, \PASNaProvaLinhas=\prevgraf: an
+          // assignment to a register prints nothing
+          const asg = s.slice(i).match(/^\s*=\s*(-?[\d.]+\s*(pt|mm|cm|em|ex|bp|sp|in)?|\\[a-zA-Z@]+)/);
+          if (asg) { i += asg[0].length; return; }
           // unknown: the text of its arguments, if any, is the best guess
           st.bad = true;
           i = at;

@@ -104,9 +104,9 @@ way it comes out in the PDF:
   and commands that open a labeled paragraph are shown with the colors,
   sizes and labels defined there.
 - **Zoom:** − / + and **Fit** buttons in the toolbar. The **PDF** button
-  shows the real PDF alongside, for checking only. Images appear there as
-  empty frames, because compilation skips them to be faster
-  (`TEX_EDITOR_FULL_PDF=1` includes them).
+  shows the real PDF alongside, for checking only. The compiled PDF has the
+  images; `TEX_EDITOR_DRAFT_IMAGES=1` compiles them as empty frames instead
+  (faster, a much lighter PDF), and the editor lays the pictures over them.
 
 Compilation only happens when you ask for it: the **▶ Compile** button (or
 F5). It is gray when the PDF matches the text and green when there are

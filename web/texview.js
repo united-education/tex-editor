@@ -32,6 +32,7 @@ const TV_ACCENT = { "'": '\u0301', '`': '\u0300', '^': '\u0302', '"': '\u0308', 
 const TV_SILENT = {
   noindent: 0, indent: 0, leavevmode: 0, selectfont: 0, relax: 0, protect: 0, strut: 0, null: 0, nobreak: 0, allowbreak: 0, nopagebreak: 0, pagebreak: 0, unskip: 0,
   ignorespaces: 0, ignorespacesafterend: 0, phantomsection: 0, FloatBarrier: 0, sloppy: 0, fussy: 0, raggedbottom: 0, flushbottom: 0, boldmath: 0, unboldmath: 0, nolinebreak: 0, linebreak: 0,
+  begingroup: 0, endgroup: 0, bgroup: 0, egroup: 0, makeatletter: 0, makeatother: 0, raggedcolumns: 0, nointerlineskip: 0, offinterlineskip: 0,
   needspace: 1, Needspace: 1, sbox: 2, savebox: 2, index: 1, typeout: 1, message: 1, wlog: 1, PackageInfo: 2, PackageWarning: 2,
   PackageWarningNoLine: 2, ClassWarning: 2, ClassInfo: 2, GenericWarning: 2, GenericInfo: 2, newsavebox: 1, newlength: 1, newcount: 1, enlargethispage: 1, hyphenation: 1, pagestyle: 1, thispagestyle: 1, stepcounter: 1, refstepcounter: 1, bookmark: 1, pagenumbering: 1, hypersetup: 1, sisetup: 1,
   setlength: 2, addtolength: 2, setcounter: 2, addtocounter: 2, renewcommand: 2, newcommand: 2, providecommand: 2, markboth: 2, captionsetup: 1, setstretch: 1, tcbset: 1, markright: 1,
@@ -309,7 +310,8 @@ function texInto(root, src, opt = {}) {
       i += m[0].length;
       const at = i;
       ws();
-      const D = tvDefs()['\\' + name];
+      // \includegraphics redefined locally adds options to it: drawn below
+      const D = name !== 'includegraphics' && tvDefs()['\\' + name];
       if (D) {
         // a macro of the document: put its definition in place
         const args = [];
@@ -377,6 +379,27 @@ function texInto(root, src, opt = {}) {
             if (len && name === 'leftskip') nest({ display: 'block', paddingLeft: len });
             else if (len && name === 'rightskip') nest({ display: 'block', paddingRight: len });
           }
+          return;
+        }
+        case 'qrcode': {
+          // qrcode package: a square of the given height (a drawn pattern, not
+          // a readable code: the PDF has the real one)
+          const o = optArg() || '', url = arg();
+          const h = tvLen(((o.match(/height\s*=\s*([^,]+)/) || [])[1] || '2cm').trim()) || 'calc(56.9 * var(--pt, 1.33px))';
+          let x = 0; for (const ch of url) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
+          const n = 21, cells = [];
+          const fin = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+          for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+            let on;
+            if (fin(r, c)) { const rr = r % (n - 7) , cc = c % (n - 7); const a = Math.min(r < 7 ? r : r - (n - 7), 6), b = Math.min(c < 7 ? c : c - (n - 7), 6); void rr; void cc; on = a === 0 || a === 6 || b === 0 || b === 6 || (a >= 2 && a <= 4 && b >= 2 && b <= 4); }
+            else { x = (x * 1103515245 + 12345) >>> 0; on = (x >>> 16) & 1; }
+            if (on) cells.push(`<rect x="${c}" y="${r}" width="1" height="1"/>`);
+          }
+          const e = box(cur, 'tv-qr');
+          e.innerHTML = `<svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" fill="currentColor">${cells.join('')}</svg>`;
+          Object.assign(e.style, { display: 'inline-block', width: h, height: h, verticalAlign: 'bottom' });
+          e.firstChild.style.cssText = 'width:100%;height:100%;display:block';
+          st.visible = true;
           return;
         }
         case 'setbox': {
@@ -451,7 +474,13 @@ function texInto(root, src, opt = {}) {
           return;
         }
         case 'includegraphics': {
-          const o = optArg() || '', f = arg().trim();
+          let o = optArg() || '';
+          const f = arg().trim();
+          // a local redefinition, \renewcommand{\includegraphics}[2][]{\Orig[#1,width=.96\linewidth]{#2}}:
+          // its options come after the ones written (later keys win, as in graphicx)
+          const loc = tvDefs()['\\includegraphics'];
+          const extra = loc && (loc.body.match(/\[#1,([^\]]*)\]\s*\{#2\}/) || [])[1];
+          if (extra) o = o ? o + ',' + extra : extra;
           const img = el('img', 'tv-img');
           img.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(f)}`;
           img.draggable = false;

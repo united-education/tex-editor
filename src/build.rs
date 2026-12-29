@@ -35,9 +35,9 @@ pub const GEOM_PROBE: &str = "\\makeatletter\\ifdefined\\AddToHook\\AddToHook{be
 /// mesmo tamanho, sem embutir o arquivo). O editor desenha as imagens a partir
 /// do disco, e o PDF só serve para medir as páginas; embutir centenas de MB de
 /// PNG deixa a compilação lenta e o PDF pesado demais para o pdf.js.
-/// `TEX_EDITOR_FULL_PDF=1` desliga.
+/// Only with `TEX_EDITOR_DRAFT_IMAGES=1` (see draft_mode).
 pub fn draft_images() -> &'static str {
-    if std::env::var("TEX_EDITOR_FULL_PDF").map_or(false, |v| v == "1") {
+    if !draft_mode() {
         ""
     } else {
         "\\AtBeginDocument{\\expandafter\\ifx\\csname KV@Gin@draft\\endcsname\\relax\\else\\setkeys{Gin}{draft}\\fi}"
@@ -80,6 +80,13 @@ fn images_of(txt: &str, page_h: f32, page_base: i64) -> Vec<Img> {
             Some(Img { p: (shipped + page_base).max(1) as u32, x0: x, y0: base - bp(h), x1: x + bp(w), y1: base + bp(d), lw: bp(lw), file })
         })
         .collect()
+}
+
+/// Images go into the PDF (the default). `TEX_EDITOR_DRAFT_IMAGES=1` builds
+/// with empty frames instead (faster, a light PDF); the page then lays the
+/// pictures over them from their files.
+pub fn draft_mode() -> bool {
+    std::env::var("TEX_EDITOR_DRAFT_IMAGES").map_or(false, |v| v == "1")
 }
 
 /// Medidas da página, em pt.

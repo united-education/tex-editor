@@ -594,3 +594,4 @@ body.pageview #page .env.tcb.boxedtitle > .env-h {
   padding: calc(var(--tpt) * var(--pt)) calc(var(--tpr) * var(--pt)) calc(var(--tpb) * var(--pt)) calc(var(--tpl) * var(--pt));
   border-radius: calc(var(--tarc) * var(--pt)); z-index: 1;
 }
+.blk.item.mbold::before { font-weight: 700; }

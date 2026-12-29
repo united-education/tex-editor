@@ -323,6 +323,13 @@ function paintAtom(s) {
   }
 }
 
+// \item[\textbf{A}] -> "A": what the label prints (formatting goes to a class)
+function markerText(t) {
+  const f = document.createElement('span');
+  texInto(f, t);
+  return f.textContent.trim() || t.replace(/\\[a-zA-Z]+\*?|[{}]/g, '').trim();
+}
+
 function listMarker(list, n) {
   const env = list.dataset.kind || list.dataset.env, opt = list.dataset.opt || '';
   if (env === 'itemize' || env === 'compactitem') return list.dataset.depth % 2 ? '–' : '•';
@@ -663,7 +670,7 @@ function envScope(env, outer) {
   const sc = ((S.styles || {})['#scoped'] || {})[env];
   if (!sc) return outer;
   const defs = { ...outer.defs, ...sc.defs };
-  delete defs['\\includegraphics']; // the page draws pictures itself
+  // (a local \includegraphics is not expanded: texview adds its options)
   return { defs, envcode: { ...outer.envcode, ...sc.envcode } };
 }
 
@@ -731,7 +738,8 @@ function renderDoc(focus) {
         if (b.kind === 'item' && cur.classList.contains('list')) {
           cur.dataset.count = +cur.dataset.count + 1;
           cur.dataset.depth = stack.filter(x => x.classList && x.classList.contains('list')).length - 1;
-          e.dataset.marker = b.opt != null ? b.opt : listMarker(cur, +cur.dataset.count);
+          e.dataset.marker = b.opt != null ? markerText(b.opt) : listMarker(cur, +cur.dataset.count);
+          if (b.opt != null && /\\(textbf|bfseries)/.test(b.opt)) e.classList.add('mbold');
         } else if (b.kind === 'item' && cur.dataset.kind) {
           cur.dataset.count = +(cur.dataset.count || 0) + 1;
           e.dataset.marker = cur.dataset.kind === 'enumerate' ? cur.dataset.count + '.' : '•';

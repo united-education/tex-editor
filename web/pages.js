@@ -95,7 +95,15 @@ function markUnprinted() {
     if (!b || !hasText(b.inl) || PG.rects.has(b.id) || (PG.rects.get(b.id) || []).length) continue;
     // only where the file is being printed: between blocks that are on pages
     if (b.id < Math.min(...PG.rects.keys()) || b.id > Math.max(...PG.rects.keys())) continue;
-    e.classList.add('unprinted');
+    // no place of its own may only mean its text was set later (an environment
+    // that takes its body as an argument): hidden only if the PDF lacks it
+    if (!PG.ptext || PG.keysSeq !== PG.main + '#' + PG.seq) continue;
+    const t = normTxt(e.textContent);
+    const probe = t.slice(0, 40);
+    if (probe.length < 12) continue;
+    let found = false;
+    for (const v of PG.ptext.values()) if (v.includes(probe)) { found = true; break; }
+    if (!found) e.classList.add('unprinted');
   }
 }
 
@@ -166,6 +174,21 @@ function collectCrops() {
       if (!q) per.set(r[0], { p: r[0], x0: r[1], y0: r[2], x1: r[3], y1: r[4] });
       else { q.x0 = Math.min(q.x0, r[1]); q.y0 = Math.min(q.y0, r[2]); q.x1 = Math.max(q.x1, r[3]); q.y1 = Math.max(q.y1, r[4]); }
     }
+    // SyncTeX places the contents of a box split between pages where they were
+    // before the split: the PDF's own lines say where the block really is
+    const prow = PG.prow && PG.keysSeq === PG.main + '#' + PG.seq ? PG.prow : null;
+    if (prow && b.kind !== 'para') {
+      const words = normTxt(b.src.replace(/\\[a-zA-Z@]+\*?|[{}$&\\]/g, ' '));
+      for (const q of per.values()) {
+        const rows = (prow.get(q.p) || []).filter(r => r.t.length >= 8 && words.includes(r.t) && r.x0 >= q.x0 - 30 && r.x0 <= q.x1);
+        if (rows.length < 2) continue;
+        const top = Math.min(...rows.map(r => r.y)) - 11, bot = Math.max(...rows.map(r => r.y)) + 5;
+        if (Math.abs(top - q.y0) > 15 || bot > q.y1 + 15) { q.y0 = Math.max(2, top); q.y1 = Math.min(L.page_h - 2, Math.max(bot, top + (q.y1 - q.y0) * 0 + 8)); }
+      }
+    }
+    // a place outside the page comes from a box split between pages (SyncTeX
+    // keeps the position before the split): no cut-out, the block is drawn
+    if (!/current page\b/.test(b.src) && [...per.values()].some(q => q.y1 > L.page_h - 2 || q.y0 < 2 || q.x1 > L.page_w - 2 || q.x0 < 2)) { PG.crops.set(b.key, []); return; }
     const list = b.kind === 'raw' ? null : AUX_LISTS.find(l => l[0].test(b.src)), rows = list && L.lists && L.lists[list[1]];
     if (rows && rows.length) growList(rows, per);
     // drawn over the whole page (covers)
@@ -378,7 +401,7 @@ async function renderPage(p) {
   sh.querySelectorAll('canvas, .pg-img').forEach(x => x.remove());
   sh.prepend(c);
   // the PDF has images as empty frames (faster build): lay the files over them
-  for (const m of (PG.layout && PG.layout.images) || []) {
+  for (const m of (PG.layout && PG.layout.draft && PG.layout.images) || []) {
     if (m.p !== p || !/\.(png|jpe?g|webp|gif)$/i.test(m.file) || !imgOnPage(m)) continue;
     const im = el('img', 'pg-img');
     im.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(m.file)}`;
@@ -739,7 +762,7 @@ async function loadPageKeys() {
   try {
     const doc = await sharedPdf();
     const g = L.geom, top = g.top * BP - 4, bot = (g.top + g.th) * BP + 4;
-    const keys = new Map();
+    const keys = new Map(), ptext = new Map(), prow = new Map();
     for (let p = 1; p <= doc.numPages; p++) {
       const tc = await (await doc.getPage(p)).getTextContent();
       const rows = [];
@@ -752,10 +775,26 @@ async function loadPageKeys() {
       }
       rows.sort((a, b) => a.y - b.y);
       keys.set(p, rows.slice(0, 6).map(r => normTxt(r.items.sort((a, b) => a.x - b.x).map(i => i.s).join(''))).filter(k => k.length >= 6));
+      // all the page's text, to tell whether a paragraph is printed at all
+      ptext.set(p, normTxt(tc.items.map(it => it.str).join('')));
+      // its lines with their height on the page (to check cut-outs), all of
+      // them, not only those of the text block
+      const all = [];
+      for (const it of tc.items) {
+        if (!it.str || !it.str.trim()) continue;
+        const y = L.page_h - it.transform[5];
+        const r = all.find(q => Math.abs(q.y - y) < 2.5);
+        if (r) r.items.push({ x: it.transform[4], s: it.str }); else all.push({ y, items: [{ x: it.transform[4], s: it.str }] });
+      }
+      prow.set(p, all.map(r => ({ y: r.y, x0: Math.min(...r.items.map(i => i.x)), t: normTxt(r.items.sort((a, b) => a.x - b.x).map(i => i.s).join('')) })));
       if (seq !== PG.seq || tag !== PG.main + "#" + PG.seq) return;
     }
     PG.keys = keys;
+    PG.ptext = ptext;
+    PG.prow = prow;
     PG.keysSeq = tag;
+    markUnprinted();
+    collectCrops();
     placeBands();
   } catch (_) { /* stay with SyncTeX */ } finally { if (PG.keysLoading === tag) PG.keysLoading = 0; }
 }
@@ -854,6 +893,25 @@ function textBreaks(leaves, firstPage, bands) {
       if (rows[q].length < 12) continue;
       const i = s.lastIndexOf(rows[q], best + rows[q].length);
       if (i >= cursor && best - i < 600) { best = i; break; }
+    }
+    // a heading never splits between pages, and a cut a few letters into a
+    // block is a miscount: it goes to the start of that block
+    {
+      let ls = best;
+      while (ls > cursor && map[ls - 1][0] === map[best][0]) ls--;
+      if (ls < best && (best - ls < 25 || map[best][0].matches('.blk.heading'))) best = ls;
+    }
+    // SyncTeX check: a block that is wholly on earlier pages can't open page
+    // p (the line matched text elsewhere); open it at the first block that
+    // SyncTeX puts on page p or later
+    const pagesOf = e => { const id = e && e.dataset && +e.dataset.id; const rs = PG.rects && PG.rects.get(id); return rs && rs.length ? rs.map(r => r[0]) : null; };
+    const pg0 = pagesOf(map[best][0]);
+    if (pg0 && Math.max(...pg0) < p) {
+      let j = best;
+      while (j < map.length) { const q = pagesOf(map[j][0]); if (q && Math.max(...q) >= p) break; j++; }
+      if (j >= map.length) continue;
+      while (j > 0 && map[j - 1][0] === map[j][0]) j--;
+      best = Math.max(cursor, j);
     }
     const [leaf, node, off] = map[best];
     const clean = best === 0 || map[best - 1][0] !== leaf;

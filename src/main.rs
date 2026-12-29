@@ -1301,7 +1301,7 @@ impl App {
                     }
                 }
                 let lists: serde_json::Map<String, Value> = r.lists.iter().map(|(k, v)| (k.clone(), json!(v.iter().map(|x| [x.p as f32, x.x0, x.y0, x.x1, x.y1]).collect::<Vec<_>>()))).collect();
-                Ok(json!({"lists": lists, "seq": r.seq, "main": main, "pages": r.pages, "page_w": r.page_w, "page_h": r.page_h, "stale": stale, "blocks": blocks, "geom": r.geom, "labels": r.labels, "label_pages": r.label_pages, "cites": r.cites, "toc": r.toc, "fonts": r.fonts, "images": r.images, "fill": fill.iter().skip(1).map(|f| if f[0] == f32::MAX { json!(null) } else { json!(f) }).collect::<Vec<_>>(), "ms": r.ms as u64}))
+                Ok(json!({"lists": lists, "seq": r.seq, "main": main, "pages": r.pages, "page_w": r.page_w, "page_h": r.page_h, "stale": stale, "blocks": blocks, "geom": r.geom, "labels": r.labels, "label_pages": r.label_pages, "cites": r.cites, "toc": r.toc, "fonts": r.fonts, "images": r.images, "draft": build::draft_mode(), "fill": fill.iter().skip(1).map(|f| if f[0] == f32::MAX { json!(null) } else { json!(f) }).collect::<Vec<_>>(), "ms": r.ms as u64}))
             }
             "replace" => {
                 let s = u_field(&body, "s")?;

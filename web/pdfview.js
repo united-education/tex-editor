@@ -149,7 +149,9 @@ function pvImage(m, k, all) {
   const s = PV.s;
   const box = el('div', 'pv-img');
   Object.assign(box.style, { left: m.x0 * s + 'px', top: m.y0 * s + 'px', width: (m.x1 - m.x0) * s + 'px', height: (m.y1 - m.y0) * s + 'px' });
-  if (RASTER.test(m.file)) {
+  // the PDF has the images (default): only the handle goes over it
+  if (!PG.layout.draft) box.classList.add('frame');
+  else if (RASTER.test(m.file)) {
     const img = el('img');
     img.src = `/api/img?doc=${encodeURIComponent(S.path)}&name=${encodeURIComponent(m.file)}`;
     img.draggable = false;
